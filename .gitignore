@@ -1,0 +1,10 @@
+*.log
+*.bin
+*.hex
+*.elf
+out/
+build/
+cmake_out/
+__pycache__/
+*.pyc
+.DS_Store

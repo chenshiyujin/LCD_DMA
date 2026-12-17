@@ -1,0 +1,24 @@
+config EXAMPLES_LCDBENCH
+	tristate "LCD display path benchmark"
+	default n
+	depends on LCD_DEV
+	---help---
+		Measure end to end LCD refresh time using standard lcd_dev ioctls
+		and draw three patterns (solid, checker, direction marker) that
+		expose channel, alignment and orientation problems.
+
+if EXAMPLES_LCDBENCH
+
+config EXAMPLES_LCDBENCH_PROGNAME
+	string "Program name"
+	default "lcdbench"
+
+config EXAMPLES_LCDBENCH_PRIORITY
+	int "lcdbench task priority"
+	default 100
+
+config EXAMPLES_LCDBENCH_STACKSIZE
+	int "lcdbench stack size"
+	default 4096
+
+endif # EXAMPLES_LCDBENCH

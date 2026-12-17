@@ -1,0 +1,3 @@
+ifneq ($(CONFIG_EXAMPLES_LCDBENCH),)
+CONFIGURED_APPS += $(APPDIR)/examples/lcdbench
+endif

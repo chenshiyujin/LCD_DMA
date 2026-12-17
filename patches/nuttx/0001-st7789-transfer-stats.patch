@@ -1,0 +1,88 @@
+diff --git a/drivers/lcd/Kconfig b/drivers/lcd/Kconfig
+index 0f52f8557d3..05e92fbaa3f 100644
+--- a/drivers/lcd/Kconfig
++++ b/drivers/lcd/Kconfig
+@@ -780,6 +780,20 @@ config LCD_ST7789_DATA_ENDIAN_LITTLE
+ 	---help---
+ 		The RGB data endian, MSB first by default(n).
+ 
++config LCD_ST7789_STATS
++	bool "Collect ST7789 transfer statistics"
++	default n
++	---help---
++		Collect the number of transfers, the bytes moved and the elapsed
++		ticks for every SPI transfer issued by the ST7789 driver, and print
++		a summary line every LCD_ST7789_STATS_PERIOD transfers. It is used
++		to compare the polling path with the DMA path on the same panel.
++
++config LCD_ST7789_STATS_PERIOD
++	int "Report period in transfers"
++	default 240
++	depends on LCD_ST7789_STATS
++
+ endif # LCD_ST7789
+ 
+ config LCD_GC9A01
+diff --git a/drivers/lcd/st7789.c b/drivers/lcd/st7789.c
+index e8f6c3ea6a7..8e93b243574 100644
+--- a/drivers/lcd/st7789.c
++++ b/drivers/lcd/st7789.c
+@@ -35,6 +35,7 @@
+ #include <debug.h>
+ 
+ #include <nuttx/arch.h>
++#include <nuttx/clock.h>
+ #include <nuttx/spi/spi.h>
+ #include <nuttx/lcd/lcd.h>
+ #include <nuttx/lcd/st7789.h>
+@@ -278,6 +279,50 @@ static int st7789_setcontrast(FAR struct lcd_dev_s *dev,
+ 
+ static struct st7789_dev_s g_lcddev;
+ 
++#ifdef CONFIG_LCD_ST7789_STATS
++/* 传输统计：把每次 SPI 传输的字节数与耗时累计下来，定期打一行。
++ * 目的很明确：同一块屏、同一个图案，比较"轮询路径"和"DMA 路径"的
++ * 单帧耗时。DMA 关闭时这里统计的是轮询传图，打开后统计的是 DMA 传图。
++ */
++
++static struct
++{
++  uint32_t count;      /* 已统计的传输次数 */
++  uint32_t bytes;      /* 累计字节数 */
++  uint32_t ticks;      /* 累计耗时（系统节拍） */
++  uint32_t maxticks;   /* 单次最大耗时 */
++  uint32_t maxbytes;   /* 单次最大字节数 */
++} g_xferstats;
++
++static void st7789_stat_xfer(size_t nbytes, clock_t elapsed)
++{
++  uint32_t e = elapsed < 0 ? 0 : (uint32_t)elapsed;
++
++  g_xferstats.count++;
++  g_xferstats.bytes += (uint32_t)nbytes;
++  g_xferstats.ticks += e;
++  if (e > g_xferstats.maxticks)
++    {
++      g_xferstats.maxticks = e;
++    }
++
++  if (nbytes > g_xferstats.maxbytes)
++    {
++      g_xferstats.maxbytes = (uint32_t)nbytes;
++    }
++
++  if ((g_xferstats.count % CONFIG_LCD_ST7789_STATS_PERIOD) == 0)
++    {
++      lcdinfo("xfer n=%lu avg=%lu max=%lu bytes=%lu maxbytes=%lu\n",
++              (unsigned long)g_xferstats.count,
++              (unsigned long)(g_xferstats.ticks / g_xferstats.count),
++              (unsigned long)g_xferstats.maxticks,
++              (unsigned long)g_xferstats.bytes,
++              (unsigned long)g_xferstats.maxbytes);
++    }
++}
++#endif
++
+ /****************************************************************************
+  * Private Functions
+  ****************************************************************************/

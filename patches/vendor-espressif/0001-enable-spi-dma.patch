@@ -1,0 +1,26 @@
+diff --git a/boards/esp32s3/esp32s3-eye/configs/openvela/defconfig b/boards/esp32s3/esp32s3-eye/configs/openvela/defconfig
+index 4338be7..7ca6513 100644
+--- a/boards/esp32s3/esp32s3-eye/configs/openvela/defconfig
++++ b/boards/esp32s3/esp32s3-eye/configs/openvela/defconfig
+@@ -208,3 +208,21 @@ CONFIG_WIRELESS_WAPI=y
+ CONFIG_WIRELESS_WAPI_CMDTOOL=y
+ CONFIG_WIRELESS_WAPI_INITCONF=y
+ CONFIG_WIRELESS_WAPI_STACKSIZE=8192
++
++# SPI DMA(GDMA) 总开关
++CONFIG_ESP32S3_SPI_DMA=y
++
++# 描述符总容量 -> 13 个描述符，单次事务约 53 KB
++CONFIG_ESP32S3_SPI_DMA_BUFSIZE=49152
++
++# 超过 64 字节走 DMA
++CONFIG_ESP32S3_SPI_DMATHRESHOLD=64
++
++# 打开 ST7789 传输统计
++CONFIG_LCD_ST7789_STATS=y
++
++# 每 240 次传输输出一行统计
++CONFIG_LCD_ST7789_STATS_PERIOD=240
++
++# 编译 lcdbench 测量应用
++CONFIG_EXAMPLES_LCDBENCH=y

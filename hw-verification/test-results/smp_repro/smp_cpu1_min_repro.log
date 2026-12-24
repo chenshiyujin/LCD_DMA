@@ -1,0 +1,38 @@
+ESP-ROM:esp32s3-20210327
+Build:Mar 27 2021
+rst:0x15 (USB_UART_CHIP_RESET),boot:0x2a (SPI_FAST_FLASH_BOOT)
+Saved PC:0x42199c9e
+SPIWP:0xee
+mode:DIO, clock div:2
+load:0x3fcaf400,len:0x492c
+load:0x40374000,len:0xfbdc
+SHA-256 comparison failed:
+Calculated: fda027f5887b6bb2e1054f2298dc11c9407d8588702083d49a801f53c7e74d59
+Expected: 00000000b0ba0000000000000000000000000000000000000000000000000000
+Attempting to boot anyway...
+entry 0x40375028
+*** Booting NuttX ***
+dram: lma 0x00000020 vma 0x3fcaf400 len 0x492c   (18732)
+iram: lma 0x00004954 vma 0x40374000 len 0xfbdc   (64476)
+padd: lma 0x00014548 vma 0x00000000 len 0xbab0   (47792)
+imap: lma 0x00020000 vma 0x42090000 len 0x110e2c (1117740)
+padd: lma 0x00130e34 vma 0x00000000 len 0xf1c4   (61892)
+dmap: lma 0x00140000 vma 0x3c010000 len 0x5b82c  (374828)
+total segments stored 6
+[CPU0] [BT] HCI cmd opcode 0x0c33 rejected, status 0x11 (async)
+[CPU0] CAM: T1 board_camera_initialize start
+[CPU0] CAM: T2 esp32s3_cam_initialize -> 0x3fcb0698
+[CPU0] CAM: LEDC XCLK 20MHz started on GPIO15
+[CPU0] CAM: T3 LEDC XCLK started
+[CPU0] CAM: T4 imgdata_register done
+[CPU0] CAM: T5 imgsensor_register done
+[CPU0] CAM: T6 capture_register -> 0
+[CPU0] CAM: T7 all done
+
+NuttShell (NSH)
+nsh> [K
+nsh> [Klcdbench -t 3 -a 2; echo __LCD_DONE_"179810325097948"__
+  CPU 亲和性已设为 0x2
+
+===== 显示通路测量 =====
+  设备 /dev

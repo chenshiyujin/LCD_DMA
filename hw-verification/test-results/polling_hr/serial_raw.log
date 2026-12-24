@@ -1,0 +1,236 @@
+ESP-ROM:esp32s3-20210327
+Build:Mar 27 2021
+rst:0x15 (USB_UART_CHIP_RESET),boot:0x2a (SPI_FAST_FLASH_BOOT)
+Saved PC:0x4209d7d2
+SPIWP:0xee
+mode:DIO, clock div:2
+load:0x3fcaf400,len:0x492c
+load:0x40374000,len:0xfbdc
+SHA-256 comparison failed:
+Calculated: fda027f5887b6bb2e1054f2298dc11c9407d8588702083d49a801f53c7e74d59
+Expected: 00000000b0ba0000000000000000000000000000000000000000000000000000
+Attempting to boot anyway...
+entry 0x40375028
+*** Booting NuttX ***
+dram: lma 0x00000020 vma 0x3fcaf400 len 0x492c   (18732)
+iram: lma 0x00004954 vma 0x40374000 len 0xfbdc   (64476)
+padd: lma 0x00014548 vma 0x00000000 len 0xbab0   (47792)
+imap: lma 0x00020000 vma 0x42090000 len 0x110e2c (1117740)
+padd: lma 0x00130e34 vma 0x00000000 len 0xf1c4   (61892)
+dmap: lma 0x00140000 vma 0x3c010000 len 0x5b82c  (374828)
+total segments stored 6
+[CPU0] [BT] HCI cmd opcode 0x0c33 rejected, status 0x11 (async)
+[CPU0] CAM: T1 board_camera_initialize start
+[CPU0] CAM: T2 esp32s3_cam_initialize -> 0x3fcb0698
+[CPU0] CAM: LEDC XCLK 20MHz started on GPIO15
+[CPU0] CAM: T3 LEDC XCLK started
+[CPU0] CAM: T4 imgdata_register done
+[CPU0] CAM: T5 imgsensor_register done
+[CPU0] CAM: T6 capture_register -> 0
+[CPU0] CAM: T7 all done
+
+NuttShell (NSH)
+nsh> [K
+nsh> [K
+nsh> [K
+nsh> [Kuname -a; echo __LCD_DONE_"1798102925241472"__
+NuttX  0.0.0 76354c63-dirty Dec 24 2026 16:59:53 xtensa esp32s3-eye
+__LCD_DONE_1798102925241472__
+nsh> [K
+nsh> [Kloadgen -m 0 -t 8 -d 100; echo __LCD_DONE_"1798102925251472"__
+loadgen: 模式=compute 时长=8s 占空比=100%
+loadgen: 结束，完成工作单元 210800 个（acc=797019456，防优化）
+__LCD_DONE_1798102925251472__
+nsh> [K
+nsh> [Klcdbench -r 30; echo __LCD_DONE_"1798102933255472"__
+
+===== 显示通路测量 =====
+  设备 /dev/lcd0  分辨率 240x240  色深 16 bpp  一帧 115200 字节
+  每个图案跑 30 次，取平均/中位/P95/最小/最大
+
+  纯红     平均  30060.2 us  中位   29692  P95   31717  最小   29654  最大   31851  带宽   3.83 MB/s
+  纯绿     平均  30217.6 us  中位   29933  P95   31359  最小   29659  最大   31644  带宽   3.81 MB/s
+  纯蓝     平均  30241.2 us  中位   29955  P95   31532  最小   29653  最大   31972  带宽   3.81 MB/s
+  棋盘格  平均  30217.3 us  中位   29817  P95   31340  最小   29653  最大   31716  带宽   3.81 MB/s
+  方向标记 平均  29993.0 us  中位   29664  P95   31512  最小   29655  最大   31908  带宽   3.84 MB/s
+
+判据：
+  1) 纯红/纯绿/纯蓝 三个画面颜色正确，若红蓝互换算通道字节序问题
+  2) 棋盘格 16x16 对齐，无错位、无斜纹
+  3) 方向标记的三角形在左上角、红条在左下角；上下或左右翻转说明行列设置错
+  4) 对比要看 平均 与 P95 两个数：平均值掩盖抖动，P95 反映偶发卡顿
+  5) 压测模式（-s 秒数）单独跑一次，失败次数必须为 0
+
+lcdbench: done
+__LCD_DONE_1798102933255472__
+nsh> [K
+nsh> [Klcdbench -t 15; echo __LCD_DONE_"1798102937849472"__
+
+===== 显示通路测量 =====
+  设备 /dev/lcd0  分辨率 240x240  色深 16 bpp  一帧 115200 字节
+
+  乒乓吞吐 15 秒：双缓冲交替填充+提交（每 200 帧报进度）…
+    已刷 200 帧，失败 0
+    已刷 400 帧，失败 0
+
+  吞吐结果：
+    总时长        : 15.0 秒
+    总帧数        : 413（失败 0）
+    实际帧率      : 27.5 fps
+    填充平均      : 5066.7 us/帧
+    PUTAREA 返回  : 平均 31248.2 us，最大 34137 us
+    折算带宽      : 3.17 MB/s
+    判读：同步驱动下"PUTAREA 返回"≈整帧传输耗时；
+         异步驱动下它应显著变小、fps 上升，否则说明
+         CONFIG_LCD_ST7789_ASYNC 未生效或背压已饱和
+
+lcdbench: done
+__LCD_DONE_1798102937849472__
+nsh> [K
+nsh> [K
+nsh> [Klcdbench -s 24 &
+lcdbench [12:100]
+nsh> [K
+===== 显示通路测量 =====
+  设备 /dev/lcd0  分辨率 240x240  色深 16 bpp  一帧 115200 字节
+
+  压测 24 秒（每 100 帧报一次进度）…
+      3 秒: 已刷 100 帧, 失败 0, 最长间隔 31855 us
+
+nsh> [Kps; echo __LCD_DONE_"1798102957304472"__
+  PID GROUP CPU(AFFINITY)   PRI POLICY   TYPE    NPX STATE    EVENT     SIGMASK            STACK    CPU COMMAND
+    0     0 000(0x00000003)   0 FIFO     Kthread   - Assigned           0000000000000000 0003040  0.0% CPU0 IDLE
+    1     0 001(0x00000003)   0 FIFO     Kthread   - Running            0000000000000000 0003040 51.5% CPU1 IDLE
+    2     0 ---(0x00000003) 224 RR       Kthread   - Waiting  Semaphore 0000000000000000 0001968  0.0% hpwork 0x3fcaf4c0 0x3fcaf50c
+    3     0 ---(0x00000003) 100 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004016  0.0% lpwork 0x3fcaf440 0x3fcaf48c
+    4     4 000(0x00000003) 100 RR       Task      - Running            0000000000000000 0003008  0.0% nsh_main
+    5     0 ---(0x00000003) 223 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004024  1.3% rt_timer
+    6     0 ---(0x00000001) 253 RR       Kthread   - Waiting  MQ empty  0000000000000000 0004024  6.8% btController
+    7     0 ---(0x00000003) 100 RR       Kthread   - Waiting  MQ empty  0000000000000000 0004024  0.0% BT_HCI_Tx
+    8     0 ---(0x00000001) 253 RR       Kthread   - Waiting  MQ empty  0000000000000000 0006608  0.0% wifi
+   12    12 ---(0x00000003) 100 RR       Task      - Ready              0000000000000000 0004024 39.8% lcdbench -s 24
+__LCD_DONE_1798102957304472__
+nsh> [K      6 秒: 已刷 200 帧, 失败 0, 最长间隔 49757 us
+      9 秒: 已刷 300 帧, 失败 0, 最长间隔 49757 us
+
+nsh> [Kps; echo __LCD_DONE_"1798102962695472"__
+  PID GROUP CPU(AFFINITY)   PRI POLICY   TYPE    NPX STATE    EVENT     SIGMASK            STACK    CPU COMMAND
+    0     0 000(0x00000003)   0 FIFO     Kthread   - Assigned           0000000000000000 0003040  0.0% CPU0 IDLE
+    1     0 001(0x00000003)   0 FIFO     Kthread   - Running            0000000000000000 0003040 50.7% CPU1 IDLE
+    2     0 ---(0x00000003) 224 RR       Kthread   - Waiting  Semaphore 0000000000000000 0001968  0.0% hpwork 0x3fcaf4c0 0x3fcaf50c
+    3     0 ---(0x00000003) 100 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004016  0.0% lpwork 0x3fcaf440 0x3fcaf48c
+    4     4 000(0x00000003) 100 RR       Task      - Running            0000000000000000 0003008  0.0% nsh_main
+    5     0 ---(0x00000003) 223 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004024  1.1% rt_timer
+    6     0 ---(0x00000001) 253 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004024  7.5% btController
+    7     0 ---(0x00000003) 100 RR       Kthread   - Waiting  MQ empty  0000000000000000 0004024  0.0% BT_HCI_Tx
+    8     0 ---(0x00000001) 253 RR       Kthread   - Waiting  MQ empty  0000000000000000 0006608  0.0% wifi
+   12    12 ---(0x00000003) 100 RR       Task      - Ready              0000000000000000 0004024 41.1% lcdbench -s 24
+__LCD_DONE_1798102962695472__
+nsh> [K     12 秒: 已刷 400 帧, 失败 0, 最长间隔 49757 us
+
+nsh> [Kps; echo __LCD_DONE_"1798102967911472"__
+  PID GROUP CPU(AFFINITY)   PRI POLICY   TYPE    NPX STATE    EVENT     SIGMASK            STACK    CPU COMMAND
+    0     0 000(0x00000003)   0 FIFO     Kthread   - Assigned           0000000000000000 0003040  0.0% CPU0 IDLE
+    1     0 001(0x00000003)   0 FIFO     Kthread   - Running            0000000000000000 0003040 50.2% CPU1 IDLE
+     2     0 ---(0x00000003) 224 RR       Kthread   - Waiting   Semaphore  0000000000000000 0001968  0.0% hpwork 0x3fcaf4c0 0x3fcaf50c
+  15 秒: 已刷 500 帧, 失败 0, 最长间隔 49757 us
+    3     0 ---(0x00000003) 100 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004016  0.0% lpwork 0x3fcaf440 0x3fcaf48c
+    4     4 000(0x00000003) 100 RR       Task      - Running            0000000000000000 0003008  0.3% nsh_main
+    5     0 ---(0x00000003) 223 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004024  1.4% rt_timer
+    6     0 ---(0x00000001) 253 RR       Kthread   - Waiting  MQ empty  0000000000000000 0004024  6.7% btController
+    7     0 ---(0x00000003) 100 RR       Kthread   - Waiting  MQ empty  0000000000000000 0004024  0.0% BT_HCI_Tx
+    8     0 ---(0x00000001) 253 RR       Kthread   - Waiting  MQ empty  0000000000000000 0006608  0.0% wifi
+   12    12 ---(0x00000003) 100 RR       Task      - Ready              0000000000000000 0004024 40.7% lcdbench -s 24
+__LCD_DONE_1798102967911472__
+nsh> [K     18 秒: 已刷 600 帧, 失败 0, 最长间隔 49757 us
+     21 秒: 已刷 700 帧, 失败 0, 最长间隔 49757 us
+
+  压测结果：
+    总时长    : 24.0 秒
+    总帧数    : 791
+    失败次数  : 0
+    平均帧耗时: 30343.1 us
+    最长间隔  : 49757 us
+    折算带宽  : 3.80 MB/s
+    判据：失败次数应为 0；最长间隔不应出现数量级跳变（超过平均值 10 倍即异常）
+
+lcdbench: done
+
+nsh> [Kloadgen -m 0 -t 18 -d 100 &
+loadgen [13:100]
+nsh> [Kloadgen: 模式=compute 时长=18s 占空比=100%
+
+nsh> [Klcdbench -t 15; echo __LCD_DONE_"1798102978935472"__
+
+===== 显示通路测量 =====
+  设备 /dev/lcd0  分辨率 240x240  色深 16 bpp  一帧 115200 字节
+
+  乒乓吞吐 15 秒：双缓冲交替填充+提交（每 200 帧报进度）…
+    已刷 200 帧，失败 0
+
+  吞吐结果：
+    总时长        : 15.1 秒
+    总帧数        : 200（失败 0）
+    实际帧率      : 13.2 fps
+    填充平均      : 10894.2 us/帧
+    PUTAREA 返回  : 平均 64782.7 us，最大 433545 us
+    折算带宽      : 1.52 MB/s
+    判读：同步驱动下"PUTAREA 返回"≈整帧传输耗时；
+         异步驱动下它应显著变小、fps 上升，否则说明
+         CONFIG_LCD_ST7789_ASYNC 未生效或背压已饱和
+
+lcdbench: done
+__LCD_DONE_1798102978935472__
+nsh> [Kloadgen: 结束，完成工作单元 282300 个（acc=845272528，防优化）
+
+nsh> [Kloadgen -m 0 -t 18 -d 50 &
+loadgen [15:100]
+nsh> [Kloadgen: 模式=compute 时长=18s 占空比=50%
+
+nsh> [Klcdbench -t 15; echo __LCD_DONE_"1798102997543472"__
+
+===== 显示通路测量 =====
+  设备 /dev/lcd0  分辨率 240x240  色深 16 bpp  一帧 115200 字节
+
+  乒乓吞吐 15 秒：双缓冲交替填充+提交（每 200 帧报进度）…
+    已刷 200 帧，失败 0
+
+  吞吐结果：
+    总时长        : 15.0 秒
+    总帧数        : 395（失败 0）
+    实际帧率      : 26.3 fps
+    填充平均      : 5335.5 us/帧
+    PUTAREA 返回  : 平均 32699.6 us，最大 52780 us
+    折算带宽      : 3.03 MB/s
+    判读：同步驱动下"PUTAREA 返回"≈整帧传输耗时；
+         异步驱动下它应显著变小、fps 上升，否则说明
+         CONFIG_LCD_ST7789_ASYNC 未生效或背压已饱和
+
+lcdbench: done
+__LCD_DONE_1798102997543472__
+nsh> [Kloadgen: 结束，完成工作单元 37085 个（acc=2192339516，防优化）
+
+nsh> [Kloadgen -m 0 -t 26 -d 50 -a 2 &
+loadgen [26:100]
+nsh> [Kloadgen: CPU 亲和性已设为 0x2
+loadgen: 模式=compute 时长=26s 占8037d48d    A1:ESP-ROM:esp32s3-20210327
+Build:Mar 27 2021
+rst:0x15 (USB_UART_CHIP_RESET),boot:0x2a (SPI_FAST_FLASH_BOOT)
+Saved PC:0x4209d0fa
+SPIWP:0xee
+mode:DIO, clock div:2
+load:0x3fcaf400,len:0x492c
+load:0x40374000,len:0xfbdc
+SHA-256 comparison failed:
+Calculated: fda027f5887b6bb2e1054f2298dc11c9407d8588702083d49a801f53c7e74d59
+Expected: 00000000b0ba0000000000000000000000000000000000000000000000000000
+Attempting to boot anyway...
+entry 0x40375028
+*** Booting NuttX ***
+dram: lma 0x00000020 vma 0x3fcaf400 len 0x492c   (18732)
+iram: lma 0x00004954 vma 0x40374000 len 0xfbdc   (64476)
+padd: lma 0x00014548 vma 0x00000000 len 0xbab0   (47792)
+imap: lma 0x00020000 vma 0x42090000 len 0x110e2c (1117740)
+padd: lma 0x00130e34 vma 0x00000000 len 0xf1c4   (61892)
+dmap: lma 0x00140000 vma 0x3c010000 len 0x5b82c  (374828)
+total segments stored 6

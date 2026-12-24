@@ -1,0 +1,52 @@
+ESP-ROM:esp32s3-20210327
+Build:Mar 27 2021
+rst:0x15 (USB_UART_CHIP_RESET),boot:0x2a (SPI_FAST_FLASH_BOOT)
+Saved PC:0x4209d7d2
+SPIWP:0xee
+mode:DIO, clock div:2
+load:0x3fcaf500,len:0x494c
+load:0x40374000,len:0xfbdc
+SHA-256 comparison failed:
+Calculated: f6a6a2545116fdd0e4214be893028e31a86e39793ae4d6be59d6c6b6906ca480
+Expected: 0000000090ba0000000000000000000000000000000000000000000000000000
+Attempting to boot anyway...
+entry 0x40375028
+*** Booting NuttX ***
+dram: lma 0x00000020 vma 0x3fcaf500 len 0x494c   (18764)
+iram: lma 0x00004974 vma 0x40374000 len 0xfbdc   (64476)
+padd: lma 0x00014568 vma 0x00000000 len 0xba90   (47760)
+imap: lma 0x00020000 vma 0x42090000 len 0x111680 (1119872)
+padd: lma 0x00131688 vma 0x00000000 len 0xe970   (59760)
+dmap: lma 0x00140000 vma 0x3c010000 len 0x5b86c  (374892)
+total segments stored 6
+[CPU0] [BT] HCI cmd opcode 0x0c33 rejected, status 0x11 (async)
+[CPU0] CAM: T1 board_camera_initialize start
+[CPU0] CAM: T2 esp32s3_cam_initialize -> 0x3fcb07bc
+[CPU0] CAM: LEDC XCLK 20MHz started on GPIO15
+[CPU0] CAM: T3 LEDC XCLK started
+[CPU0] CAM: T4 imgdata_register done
+[CPU0] CAM: T5 imgsensor_register done
+[CPU0] CAM: T6 capture_register -> 0
+[CPU0] CAM: T7 all done
+
+NuttShell (NSH)
+nsh> [K
+nsh> [K
+nsh> [K
+nsh> [Kuname -a; echo __LCD_DONE_"1798105438127432"__
+NuttX  0.0.0 76354c63-dirty Dec 24 2026 17:18:32 xtensa esp32s3-eye
+__LCD_DONE_1798105438127432__
+nsh> [K
+nsh> [Kps; echo __LCD_DONE_"1798105438136432"__
+  PID GROUP CPU(AFFINITY)   PRI POLICY   TYPE    NPX STATE    EVENT     SIGMASK            STACK    CPU COMMAND
+    0     0 000(0x00000003)   0 FIFO     Kthread   - Assigned           0000000000000000 0003040 21.0% CPU0 IDLE
+    1     0 001(0x00000003)   0 FIFO     Kthread   - Running            0000000000000000 0003040 50.2% CPU1 IDLE
+    2     0 ---(0x00000003) 224 RR       Kthread   - Waiting  Semaphore 0000000000000000 0001968  0.0% hpwork 0x3fcaf5c0 0x3fcaf60c
+    3     0 ---(0x00000003) 100 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004016  0.0% lpwork 0x3fcaf540 0x3fcaf58c
+    4     4 000(0x00000003) 100 RR       Task      - Running            0000000000000000 0003008 19.9% nsh_main
+    5     0 ---(0x00000003) 223 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004024  0.0% rt_timer
+    6     0 ---(0x00000001) 253 RR       Kthread   - Waiting  MQ empty  0000000000000000 0004024  8.5% btController
+    7     0 ---(0x00000003) 100 RR       Kthread   - Waiting  MQ empty  0000000000000000 0004024  0.0% BT_HCI_Tx
+    8     0 ---(0x00000001) 253 RR       Kthread   - Waiting  MQ empty  0000000000000000 0006608  0.2% wifi
+__LCD_DONE_1798105438136432__
+nsh>

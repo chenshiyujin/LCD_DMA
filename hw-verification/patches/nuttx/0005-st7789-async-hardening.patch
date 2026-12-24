@@ -1,0 +1,86 @@
+--- a/drivers/lcd/st7789.c
++++ b/drivers/lcd/st7789.c
+@@ -37,8 +37,10 @@
+ #include <nuttx/arch.h>
+ #include <nuttx/clock.h>
+ #ifdef CONFIG_LCD_ST7789_ASYNC
++#  include <nuttx/spinlock.h>
+ #  include <nuttx/semaphore.h>
+ #  include <nuttx/wqueue.h>
++#  include <syslog.h>
+ #endif
+ #include <nuttx/spi/spi.h>
+ #include <nuttx/lcd/lcd.h>
+@@ -352,7 +354,7 @@
+ 
+   if ((g_xferstats.count % CONFIG_LCD_ST7789_STATS_PERIOD) == 0)
+     {
+-      lcdinfo("xfer n=%lu avg=%lu max=%lu bytes=%lu maxbytes=%lu\n",
++      syslog(LOG_INFO, "xfer n=%lu avg=%lu max=%lu bytes=%lu maxbytes=%lu\n",
+               (unsigned long)g_xferstats.count,
+               (unsigned long)(g_xferstats.ticks / g_xferstats.count),
+               (unsigned long)g_xferstats.maxticks,
+@@ -875,8 +877,12 @@
+   FAR struct st7789_async_req_s *req;
+   int ret;
+ 
++  irqstate_t flags;
++
++  flags = enter_critical_section();
+   req = &g_async_slots[g_async_next];
+   g_async_next = (g_async_next + 1) % ST7789_ASYNC_SLOTS;
++  leave_critical_section(flags);
+ 
+   /* 背压点：该槽上一次传输未完成则在此阻塞 */
+ 
+@@ -980,8 +986,11 @@
+    * putrun/局部写仍走同步路径，小传输不值得入队。
+    */
+ 
+-  return st7789_putarea_async(priv, row_start, row_end,
+-                              col_start, col_end, buffer, stride);
++  if (stride == (col_end - col_start + 1) * ST7789_BYTESPP)
++    {
++      return st7789_putarea_async(priv, row_start, row_end,
++                                  col_start, col_end, buffer, stride);
++    }
+ #endif
+ 
+   st7789_setarea(priv, col_start, row_start, col_end, row_end);
+@@ -1188,6 +1197,28 @@
+  *   the specified LCD.  NULL is returned on any failure.
+  *
+  ****************************************************************************/
++
++#ifdef CONFIG_LCD_ST7789_ASYNC
++/* AI-assisted: close 排空在飞槽位等异步加固，经实板压测校验
++ * Drain all in-flight slots on last close so callers can safely free buffers
++ * after close(fd). Sem count is 1 when idle and 0 while a slot transfer is in
++ * flight; nxsem_wait acquires the idle token (or the worker's completion post),
++ * then nxsem_post restores the count to 1.
++ */
++static int st7789_close(FAR struct lcd_dev_s *dev)
++{
++  int i;
++
++  UNUSED(dev);
++  for (i = 0; i < ST7789_ASYNC_SLOTS; i++)
++    {
++      nxsem_wait_uninterruptible(&g_async_slots[i].done);
++      nxsem_post(&g_async_slots[i].done);
++    }
++
++  return OK;
++}
++#endif
+ 
+ #ifdef CONFIG_LCD_DYN_ORIENTATION
+ FAR struct lcd_dev_s *st7789_lcdinitialize(FAR struct spi_dev_s *spi,
+@@ -1219,6 +1250,7 @@
+     {
+       nxsem_init(&g_async_slots[i].done, 0, 1);
+     }
++  priv->dev.close = st7789_close;
+ #endif
+ 
+ #ifdef CONFIG_LCD_DYN_ORIENTATION

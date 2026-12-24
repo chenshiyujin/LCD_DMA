@@ -1,0 +1,57 @@
+ESP-ROM:esp32s3-20210327
+Build:Mar 27 2021
+rst:0x15 (USB_UART_CHIP_RESET),boot:0x2a (SPI_FAST_FLASH_BOOT)
+Saved PC:0x4219a4f2
+SPIWP:0xee
+mode:DIO, clock div:2
+load:0x3fcaf500,len:0x494c
+load:0x40374000,len:0xfbdc
+SHA-256 comparison failed:
+Calculated: f6a6a2545116fdd0e4214be893028e31a86e39793ae4d6be59d6c6b6906ca480
+Expected: 0000000090ba0000000000000000000000000000000000000000000000000000
+Attempting to boot anyway...
+entry 0x40375028
+*** Booting NuttX ***
+dram: lma 0x00000020 vma 0x3fcaf500 len 0x494c   (18764)
+iram: lma 0x00004974 vma 0x40374000 len 0xfbdc   (64476)
+padd: lma 0x00014568 vma 0x00000000 len 0xba90   (47760)
+imap: lma 0x00020000 vma 0x42090000 len 0x111680 (1119872)
+padd: lma 0x00131688 vma 0x00000000 len 0xe970   (59760)
+dmap: lma 0x00140000 vma 0x3c010000 len 0x5b86c  (374892)
+total segments stored 6
+[CPU0] [BT] HCI cmd opcode 0x0c33 rejected, status 0x11 (async)
+[CPU0] CAM: T1 board_camera_initialize start
+[CPU0] CAM: T2 esp32s3_cam_initialize -> 0x3fcb07bc
+[CPU0] CAM: LEDC XCLK 20MHz started on GPIO15
+[CPU0] CAM: T3 LEDC XCLK started
+[CPU0] CAM: T4 imgdata_register done
+[CPU0] CAM: T5 imgsensor_register done
+[CPU0] CAM: T6 capture_register -> 0
+[CPU0] CAM: T7 all done
+
+NuttShell (NSH)
+nsh> [K
+nsh> [Klcdbench -r 100; echo __LCD_DONE_"1798104231501624"__
+
+===== 显示通路测量 =====
+  设备 /dev/lcd0  分辨率 240x240  色深 16 bpp  一帧 115200 字节
+  每个图案跑 100 次，取平均/中位/P95/最小/最大
+
+  纯红     平均  23056.0 us  中位   23254  P95   24419  最小       3  最大   26309  带宽   5.00 MB/s
+  纯绿     平均  23111.4 us  中位   23252  P95   24408  最小       3  最大   29060  带宽   4.98 MB/s
+[CPU0] xfer n=240 avg=2 max=3 bytes=27648000 maxbytes=115200
+  纯蓝     平均  23104.0 us  中位   23228  P95   24473  最小       8  最大   28982  带宽   4.99 MB/s
+  棋盘格  平均  23067.5 us  中位   23212  P95   24437  最小       3  最大   26182  带宽   4.99 MB/s
+[CPU0] xfer n=480 avg=2 max=3 bytes=55296000 maxbytes=115200
+  方向标记 平均  23075.8 us  中位   23331  P95   24320  最小       3  最大   29467  带宽   4.99 MB/s
+
+判据：
+  1) 纯红/纯绿/纯蓝 三个画面颜色正确，若红蓝互换算通道字节序问题
+  2) 棋盘格 16x16 对齐，无错位、无斜纹
+  3) 方向标记的三角形在左上角、红条在左下角；上下或左右翻转说明行列设置错
+  4) 对比要看 平均 与 P95 两个数：平均值掩盖抖动，P95 反映偶发卡顿
+  5) 压测模式（-s 秒数）单独跑一次，失败次数必须为 0
+
+lcdbench: done
+__LCD_DONE_1798104231501624__
+nsh>

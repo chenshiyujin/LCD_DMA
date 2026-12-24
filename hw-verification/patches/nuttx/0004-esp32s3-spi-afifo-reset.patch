@@ -1,0 +1,18 @@
+--- a/arch/xtensa/src/esp32s3/esp32s3_spi.c
++++ b/arch/xtensa/src/esp32s3/esp32s3_spi.c
+@@ -903,6 +903,15 @@
+ 
+   while (bytes != 0)
+     {
++      /* AI-assisted: 每块 DMA 前复位 SPI TX AFIFO，经实板压测校验
++       * Reset SPI DMA TX AFIFO as well as the GDMA channel; otherwise
++       * bytes pushed by GDMA but not consumed by MS_DLEN remain in the
++       * AFIFO and prepend to the next chunk.
++       */
++
++      esp32s3_spi_set_regbits(SPI_DMA_CONF_REG(priv->config->id),
++                              SPI_DMA_AFIFO_RST_M);
++
+       /* Reset SPI DMA TX FIFO */
+ 
+       SET_GDMA_CH_BITS(DMA_OUT_CONF0_CH0_REG, priv->dma_channel,

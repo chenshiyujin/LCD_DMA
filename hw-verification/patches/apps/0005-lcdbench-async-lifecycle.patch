@@ -1,0 +1,52 @@
+--- a/examples/lcdbench/lcdbench_main.c
++++ b/examples/lcdbench/lcdbench_main.c
+@@ -53,7 +53,6 @@
+ #define C_WHITE  0xFFFF
+ #define C_BLACK  0x0000
+ 
+-/* AI-assisted: 使用 CCOUNT 微秒级计时替代 10ms tick 时钟，经实板验证 */
+ extern uint32_t ets_get_cpu_frequency(void);
+ 
+ static inline uint32_t ccount_read(void)
+@@ -202,6 +201,10 @@
+       samples[n++] = d;
+     }
+ 
++  /* AI-assisted: 重填缓冲前等待在飞帧完成，close 先于 free，已实板压测校验 */
++  /* Let last in-flight async transfers finish before next pattern refills buf */
++
++  usleep(100000);
+   report_stats(name, samples, n, frame_bytes);
+ }
+ 
+@@ -530,9 +533,9 @@
+         }
+ 
+       run_throughput(fd, buf, buf2, &area, frame_bytes, throughput);
++      close(fd);
+       free(buf2);
+       free(buf);
+-      close(fd);
+       printf("\nlcdbench: done\n");
+       return 0;
+     }
+@@ -540,8 +543,8 @@
+   if (soak > 0)
+     {
+       run_soak(fd, buf, &area, frame_bytes, soak);
++      close(fd);
+       free(buf);
+-      close(fd);
+       printf("\nlcdbench: done\n");
+       return 0;
+     }
+@@ -563,8 +566,8 @@
+   fill_marker(buf, xres, yres);
+   run_pattern(fd, "方向标记", buf, &area, frame_bytes, rounds);
+ 
++  close(fd);
+   free(buf);
+-  close(fd);
+ 
+   printf("\n判据：\n");
+   printf("  1) 纯红/纯绿/纯蓝 三个画面颜色正确，若红蓝互换算通道字节序问题\n");

@@ -1,0 +1,46 @@
+{
+  "uname": {
+    "completed": true,
+    "wall_s": 0.01
+  },
+  "solo_t10_before_cam": {
+    "completed": true,
+    "wall_s": 10.08
+  },
+  "ps_with_camera_check": {
+    "completed": true,
+    "wall_s": 0.08
+  },
+  "camera_pid": 10,
+  "camera_alive_at_start": true,
+  "cam_t20_lcdbench": {
+    "completed": true,
+    "wall_s": 20.06
+  },
+  "cam_s20_soak": {
+    "completed": true,
+    "wall_s": 20.08
+  },
+  "ps_during_cam_lcd_after": {
+    "completed": true,
+    "wall_s": 0.08
+  },
+  "ps_after_cam_lcd": {
+    "completed": true,
+    "wall_s": 0.08
+  },
+  "camera_still_alive_after_40s_lcd": true,
+  "kill_camera_10": {
+    "completed": true,
+    "wall_s": 0.01
+  },
+  "ps_after_kill_camera": {
+    "completed": true,
+    "wall_s": 0.07
+  },
+  "camera_gone_after_kill": true,
+  "solo_t10_after_cam": {
+    "completed": true,
+    "wall_s": 10.08
+  }
+}

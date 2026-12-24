@@ -1,0 +1,70 @@
+{
+  "uname": {
+    "command": "uname -a",
+    "completed": true,
+    "wall_s": 0.01
+  },
+  "lcdbench_r30": {
+    "command": "lcdbench -r 30",
+    "completed": true,
+    "wall_s": 3.91
+  },
+  "lcdbench_t15": {
+    "command": "lcdbench -t 15",
+    "completed": true,
+    "wall_s": 15.07
+  },
+  "lifetime_iter_1": {
+    "command": "lcdbench -r 3",
+    "completed": true,
+    "wall_s": 0.75
+  },
+  "lifetime_iter_2": {
+    "command": "lcdbench -r 3",
+    "completed": true,
+    "wall_s": 1.22
+  },
+  "lifetime_iter_3": {
+    "command": "lcdbench -r 3",
+    "completed": true,
+    "wall_s": 0.74
+  },
+  "lifetime_iter_4": {
+    "command": "lcdbench -r 3",
+    "completed": true,
+    "wall_s": 0.74
+  },
+  "lifetime_iter_5": {
+    "command": "lcdbench -r 3",
+    "completed": true,
+    "wall_s": 0.74
+  },
+  "lifetime_5x_pass": true,
+  "nsh_alive_after_lifetime": true,
+  "ps_async_soak_1": {
+    "command": "ps",
+    "completed": true,
+    "wall_s": 0.09
+  },
+  "ps_async_soak_2": {
+    "command": "ps",
+    "completed": true,
+    "wall_s": 0.09
+  },
+  "soak20_bg_done": true,
+  "cpu100_lcdbench_t15": {
+    "command": "lcdbench -t 15",
+    "completed": true,
+    "wall_s": 15.99
+  },
+  "bw_comp_lcdbench_t10": {
+    "command": "lcdbench -t 10",
+    "completed": true,
+    "wall_s": 10.86
+  },
+  "visual_r60": {
+    "command": "lcdbench -r 60",
+    "completed": true,
+    "wall_s": 7.44
+  }
+}

@@ -1,0 +1,19 @@
+PASS  nuttx  (3)
+PASS  apps  (3)
+PASS  vendor/espressif  (1)
+PASS C1 显示设备与 SPI DMA  nuttx/.config
+PASS C2 SPI 长度与 GDMA 链尾保护  9 个描述符，分块上限 32768 B，整帧 115200 B 预计 4 次像素事务
+PASS C3 小传输轮询  DMA 阈值 64
+PASS C4 RGB565 连续区域  连续行走整块发送，面板使用小端数据
+PASS C5 驱动统计  统计周期以像素写调用计
+PASS C6 异步写屏  提交前复制，支持等待完成
+PASS C7 OV2640 时钟与探测  GPIO15，20 MHz，打开时校验 PID
+PASS C8 连续采集  V4L2 传递启动错误，完成回调后重启采集
+PASS C9 预览与拍照  板级 camera，三缓冲、停流与独占新建照片
+PASS C10 调度实验  lcdbench、loadgen 与系统负载计数
+PASS C11 实际构建参数  平坦构建，硬件计时，SMP，视频队列与 /tmp
+PASS camera, pixel conversion, file safety, error cleanup
+PASS camera, pixel conversion, file safety, error cleanup
+PASS GDMA short array, chain termination, alignment and frame coverage
+PASS ST7789 ownership, backpressure, errors, drain and reopen
+PASS CAM chain, short frame, DMA park, cache error, rearm and stop

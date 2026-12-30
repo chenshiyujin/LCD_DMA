@@ -1,0 +1,39 @@
+diff --git a/src/core/lv_refr.c b/src/core/lv_refr.c
+index 985a6f6..b525b0a 100755
+--- a/src/core/lv_refr.c
++++ b/src/core/lv_refr.c
+@@ -385,13 +385,7 @@ void _lv_display_refr_timer(lv_timer_t * tmr)
+     lv_refr_join_area();
+     refr_sync_areas();
+ 
+-    /* 100ask */
+-    void lvgl_lock(void);
+-    void lvgl_unlock(void);
+-
+-    lvgl_lock();
+     refr_invalid_areas();
+-    lvgl_unlock();
+ 
+     if(disp_refr->inv_p == 0) goto refr_finish;
+ 
+diff --git a/src/drivers/nuttx/lv_nuttx_image_cache.c b/src/drivers/nuttx/lv_nuttx_image_cache.c
+index 0856910..9447753 100755
+--- a/src/drivers/nuttx/lv_nuttx_image_cache.c
++++ b/src/drivers/nuttx/lv_nuttx_image_cache.c
+@@ -13,6 +13,7 @@
+ #if LV_USE_NUTTX
+ 
+ #include <nuttx/mm/mm.h>
++#include <unistd.h>
+ 
+ /*********************
+  *      DEFINES
+@@ -152,7 +153,7 @@ static void heap_memdump(struct mm_heap_s * heap)
+ {
+     struct mm_memdump_s dump = {
+         PID_MM_ALLOC,
+-#if CONFIG_MM_BACKTRACE >= 0
++#if defined(CONFIG_MM_BACKTRACE) && CONFIG_MM_BACKTRACE >= 0
+         0,
+         ULONG_MAX
+ #endif

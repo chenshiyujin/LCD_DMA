@@ -1,0 +1,22 @@
+config EXAMPLES_LOADGEN
+	tristate "Synthetic load generator"
+	default n
+	---help---
+		Synthetic CPU / memory-bandwidth load generator used by the
+		scheduling and concurrency experiments of the LCD DMA project.
+
+if EXAMPLES_LOADGEN
+
+config EXAMPLES_LOADGEN_PROGNAME
+	string "Program name"
+	default "loadgen"
+
+config EXAMPLES_LOADGEN_PRIORITY
+	int "loadgen task priority"
+	default 100
+
+config EXAMPLES_LOADGEN_STACKSIZE
+	int "loadgen stack size"
+	default 4096
+
+endif # EXAMPLES_LOADGEN

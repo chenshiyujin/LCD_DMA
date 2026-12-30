@@ -1,147 +1,97 @@
 #!/usr/bin/env python3
-"""LCD 显示通路静态检查：不开板判断"方向 B 的改造是否到位"。
-
-检查五件事：
-  C1 板级 defconfig 是否打开 SPI DMA
-  C2 描述符容量是否足以让一帧只用少数几次 DMA 事务
-  C3 DMA 阈值是否合理（命令类小传输仍走轮询）
-  C4 ST7789 驱动是否保留"整块发送"快速路径
-  C5 传输统计是否可用（Kconfig + 驱动）
-
-用法：
-    python3 tools/lcd_path_check.py --openvela ~/openvela
-    python3 tools/lcd_path_check.py --openvela ~/openvela --json
-
-退出码：0 = 改造到位；1 = 有未满足项；2 = 源码路径不可用。
-
-AI-assisted: 初版由 AI 生成，已人工核对每个判据对应的源码位置与常量。
-"""
-
+"""静态核对 ESP32-S3-EYE 实验的默认组合。不能代替运行验证。"""
 import argparse
 import json
 import os
+from pathlib import Path
 import re
 import sys
 
-EYE_DEFCONFIG = "vendor/espressif/boards/esp32s3/esp32s3-eye/configs/openvela/defconfig"
-KCONFIG_LCD = "nuttx/drivers/lcd/Kconfig"
-ST7789 = "nuttx/drivers/lcd/st7789.c"
-
-DMA_BUFLEN_MAX = 0x1000 - 1
-DEFAULT_BUFSIZE = 2048
+EYE = Path("vendor/espressif/boards/esp32s3/esp32s3-eye")
+CHIP = Path("nuttx/arch/xtensa/src/esp32s3")
 
 
-def read(path):
-    with open(path, encoding="utf-8", errors="replace") as f:
-        return f.read()
+def check(root, effective):
+    def read(name):
+        return (root / name).read_text(encoding="utf-8")
 
+    config = Path("nuttx/.config") if effective else EYE / "configs/openvela/defconfig"
+    cfg = dict(re.findall(r"^CONFIG_(\w+)=(.*)$", read(config), re.M))
+    spi = read(CHIP / "esp32s3_spi.c")
+    dma = read(CHIP / "esp32s3_dma.c")
+    lcd = read("nuttx/drivers/lcd/st7789.c")
+    cam = read(CHIP / "esp32s3_cam.c")
+    sensor = read(EYE / "src/esp32s3_board_camera.c")
+    video = read("nuttx/drivers/video/v4l2_cap.c")
+    app = read("apps/examples/eyecam/eyecam_main.c")
+    results = []
 
-def defconfig_value(text, sym):
-    m = re.search(r"^%s=(.+)$" % re.escape(sym), text, re.M)
-    return m.group(1).strip() if m else None
+    def add(name, ok, detail):
+        results.append(dict(id=f"C{len(results)+1}", item=name,
+                            status="PASS" if ok else "FAIL", detail=detail))
 
+    def enabled(*keys):
+        return all(cfg.get(k) == "y" for k in keys)
 
-def kconfig_default(root, path, sym):
-    try:
-        text = read(os.path.join(root, path))
-    except OSError:
-        return None
-    m = re.search(r"^config\s+%s\s*\n(?:.*\n)*?\s*default\s+(\d+)" % re.escape(sym), text, re.M)
-    return int(m.group(1)) if m else None
+    def num(key, default=0):
+        return int(cfg[key], 0) if key in cfg else (0 if effective else default)
 
-
-def desc_count(bufsize):
-    return bufsize // DMA_BUFLEN_MAX + (1 if bufsize % DMA_BUFLEN_MAX else 0)
+    add("显示设备与 SPI DMA", enabled("LCD_ST7789", "LCD_DEV", "ESP32S3_SPI_DMA"),
+        str(config))
+    size = num("ESP32S3_SPI_DMA_BUFSIZE")
+    desc = (size + 4094) // 4095
+    cap = min(32768, desc * 4032)
+    frame = num("LCD_ST7789_XRES", 240) * num("LCD_ST7789_YRES", 240) * num("LCD_ST7789_BPP", 16) // 8
+    trans = (frame + cap - 1) // cap if cap > 0 else 0
+    bounded = ("(SPI_MS_DATA_BITLEN_V + 1) / 8" in spi and
+               "SPI_DMA_DESC_NUM * (4096 - 64)" in spi and "if (i == num)" in dma)
+    add("SPI 长度与 GDMA 链尾保护", bounded and cap == 32768 and frame == 115200 and trans == 4,
+        f"{desc} 个描述符，分块上限 {cap} B，整帧 {frame} B 预计 {trans} 次像素事务")
+    threshold = num("ESP32S3_SPI_DMATHRESHOLD")
+    add("小传输轮询", 0 < threshold <= 64, f"DMA 阈值 {threshold}")
+    add("RGB565 连续区域", "stride == row_size" in lcd and enabled("LCD_ST7789_DATA_ENDIAN_LITTLE"),
+        "连续行走整块发送，面板使用小端数据")
+    add("驱动统计", "st7789_stat_xfer" in lcd and enabled("LCD_ST7789_STATS")
+        and num("LCD_ST7789_STATS_PERIOD") > 0, "统计周期以像素写调用计")
+    add("异步写屏", enabled("LCD_ST7789_ASYNC") and all(s in lcd for s in
+        ("ST7789IOC_SUBMIT", "ST7789IOC_DRAIN", "memcpy(slot->pixels", "work_queue_create")),
+        "提交前复制，支持等待完成")
+    clock = enabled("ESP32S3_CAM", "ESP32S3_CAM_XCLK_LEDC", "ESP32S3_LEDC_TIM0")
+    add("OV2640 时钟与探测", clock and num("ESP32S3_LEDC_CHANNEL0_PIN") == 15
+        and num("ESP32S3_CAM_XCLK_PIN", 15) == 15 and "pid != 0x26" in sensor
+        and "20000000" in sensor, "GPIO15，20 MHz，打开时校验 PID")
+    add("连续采集", enabled("VIDEO_STREAM", "SCHED_LPWORK") and "esp32s3_cam_arm(priv)" in cam
+        and "work_cancel_sync(LPWORK" in cam and "ret = change_capture_state" in video,
+        "V4L2 传递启动错误，完成回调后重启采集")
+    add("预览与拍照", enabled("EXAMPLES_EYECAM", "FS_TMPFS") and not enabled("EXAMPLES_CAMERA")
+        and all(s in app for s in ("/dev/video0", "VIDIOC_STREAMOFF", "O_EXCL", "CAM_BYTES")),
+        "板级 camera，三缓冲、停流与独占新建照片")
+    add("调度实验", enabled("EXAMPLES_LCDBENCH", "EXAMPLES_LOADGEN", "SCHED_CPULOAD_SYSCLK"),
+        "lcdbench、loadgen 与系统负载计数")
+    if effective:
+        add("实际构建参数", enabled("ESP32S3_RT_TIMER", "BUILD_FLAT", "SMP") and
+            num("VIDEO_REQBUFS_COUNT_MAX") >= 3 and num("EXAMPLES_EYECAM_STACKSIZE") >= 8192
+            and cfg.get("LIBC_TMPDIR") == '"/tmp"', "平坦构建，硬件计时，SMP，视频队列与 /tmp")
+    return results
 
 
 def main():
-    ap = argparse.ArgumentParser(description="LCD 显示通路静态检查")
-    ap.add_argument("--openvela", default=os.environ.get("OPENVELA_DIR", os.path.expanduser("~/openvela")))
-    ap.add_argument("--json", action="store_true")
-    args = ap.parse_args()
-
-    root = os.path.abspath(os.path.expanduser(args.openvela))
-    df_path = os.path.join(root, EYE_DEFCONFIG)
-    if not os.path.isfile(df_path):
-        print("找不到板级配置：%s" % EYE_DEFCONFIG, file=sys.stderr)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--openvela", type=Path, default=os.getenv("OPENVELA_DIR", "~/openvela"))
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--effective", action="store_true", help="使用已生成的 nuttx/.config")
+    args = parser.parse_args()
+    try:
+        rows = check(args.openvela.expanduser(), args.effective)
+    except (OSError, ValueError) as error:
+        print(error, file=sys.stderr)
         return 2
-
-    df = read(df_path)
-    results = []
-
-    def num(sym, fallback):
-        v = defconfig_value(df, sym)
-        if v is not None:
-            return int(v)
-        d = kconfig_default(root, KCONFIG_LCD, sym)
-        return d if d is not None else fallback
-
-    xres = num("CONFIG_LCD_ST7789_XRES", 240)
-    yres = num("CONFIG_LCD_ST7789_YRES", 240)
-    bpp = num("CONFIG_LCD_ST7789_BPP", 16)
-    frame_bytes = xres * yres * bpp // 8
-
-    dma = defconfig_value(df, "CONFIG_ESP32S3_SPI_DMA")
-    ok = (dma == "y")
-    results.append({"id": "C1", "item": "SPI DMA 已启用", "status": "PASS" if ok else "FAIL",
-                    "detail": "defconfig: CONFIG_ESP32S3_SPI_DMA=%s（Kconfig 默认 n）" % (dma or "未设置"),
-                    "fix": "在板级 defconfig 增加 CONFIG_ESP32S3_SPI_DMA=y"})
-
-    buf = defconfig_value(df, "CONFIG_ESP32S3_SPI_DMA_BUFSIZE")
-    bufsize = int(buf) if buf and buf.isdigit() else DEFAULT_BUFSIZE
-    descs = desc_count(bufsize)
-    single = descs * DMA_BUFLEN_MAX
-    tx = (frame_bytes + single - 1) // single
-    ok = tx <= 4
-    results.append({"id": "C2", "item": "描述符容量足以减少事务数", "status": "PASS" if ok else "FAIL",
-                    "detail": ("BUFSIZE=%d -> 描述符 %d 个，单事务约 %d 字节；一帧 %d 字节需 %d 次事务"
-                               % (bufsize, descs, single, frame_bytes, tx)),
-                    "fix": "把 CONFIG_ESP32S3_SPI_DMA_BUFSIZE 调到 49152（13 个描述符，一帧 3 次事务）"})
-
-    th = defconfig_value(df, "CONFIG_ESP32S3_SPI_DMATHRESHOLD")
-    thv = int(th) if th and th.isdigit() else 64
-    ok = 0 < thv < frame_bytes
-    results.append({"id": "C3", "item": "DMA 阈值合理", "status": "PASS" if ok else "FAIL",
-                    "detail": "THRESHOLD=%d：小于该值的传输走轮询（命令字节仍走轮询）" % thv,
-                    "fix": "保持 64 左右；过大会让整帧退回轮询"})
-
-    try:
-        st = read(os.path.join(root, ST7789))
-    except OSError:
-        st = ""
-    ok = bool(re.search(r"if\s*\(\s*stride\s*==\s*row_size\s*\)", st))
-    results.append({"id": "C4", "item": "ST7789 整块发送路径存在", "status": "PASS" if ok else "FAIL",
-                    "detail": "st7789_putarea(): stride == row_size 时整帧一次 SPI_SNDBLOCK" if ok else "未找到整块快速路径",
-                    "fix": "确认驱动未被改成逐行发送；局部更新才会走逐行路径"})
-
-    try:
-        kc = read(os.path.join(root, KCONFIG_LCD))
-    except OSError:
-        kc = ""
-    has_k = "config LCD_ST7789_STATS" in kc
-    has_c = "g_xferstats" in st or "st7789_stat_xfer" in st
-    ok = has_k and has_c
-    results.append({"id": "C5", "item": "传输统计可用", "status": "PASS" if ok else "FAIL",
-                    "detail": "Kconfig 选项：%s；驱动埋点：%s" % ("有" if has_k else "无", "有" if has_c else "无"),
-                    "fix": "应用 patches/nuttx/0001-st7789-transfer-stats.patch 并打开 CONFIG_LCD_ST7789_STATS"})
-
     if args.json:
-        print(json.dumps({"openvela": root, "frame_bytes": frame_bytes, "results": results},
-                         ensure_ascii=False, indent=2))
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
     else:
-        print("openvela 源码：%s" % root)
-        print("一帧字节数：%d（%dx%d，%d bpp）" % (frame_bytes, xres, yres, bpp))
-        print("=" * 76)
-        for r in results:
-            print("%s  %-26s %s" % (r["id"], r["item"], r["status"]))
-            print("      %s" % r["detail"])
-            if r["status"] != "PASS":
-                print("      修法：%s" % r["fix"])
-        bad = [r["id"] for r in results if r["status"] != "PASS"]
-        print("=" * 76)
-        print("未满足：%s" % (", ".join(bad) if bad else "无，改造到位"))
-
-    return 1 if any(r["status"] != "PASS" for r in results) else 0
+        for row in rows:
+            print("{status} {id} {item}  {detail}".format(**row))
+    return int(any(row["status"] != "PASS" for row in rows))
 
 
 if __name__ == "__main__":

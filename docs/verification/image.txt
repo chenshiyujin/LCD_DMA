@@ -1,0 +1,19 @@
+xtensa-esp32s3-elf-gcc (crosstool-NG esp-12.2.0_20230208) 12.2.0
+4212ce34 T board_camera_initialize
+420c8830 T camera_main
+4213b054 t esp32s3_cam_arm
+421a07b4 T esp32s3_eye_spi_result
+420c9650 T lcdbench_main
+420ca2e4 T loadgen_main
+4212fd18 t st7789_flush_worker
+4212fd6c t st7789_ioctl
+3edb015ac0ce798c5ee8c81d16ca21c020ced8c2f76fdd1d9245573569c4605e  nuttx/nuttx.bin
+esptool.py v4.8.1
+File size: 1683628 (bytes)
+Image version: 1
+Entry point: 4037503c
+2 segments
+
+Segment 1: len 0x0495c load 0x3fcaf5c0 file_offs 0x00000018 [BYTE_ACCESSIBLE,MEM_INTERNAL,DRAM]
+Segment 2: len 0x0fcc0 load 0x40374000 file_offs 0x0000497c [MEM_INTERNAL,IRAM]
+Checksum: 69 (valid)

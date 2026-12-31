@@ -1,0 +1,511 @@
+diff --git a/drivers/lcd/Kconfig b/drivers/lcd/Kconfig
+index 0f52f85..1266d6c 100644
+--- a/drivers/lcd/Kconfig
++++ b/drivers/lcd/Kconfig
+@@ -780,6 +780,27 @@ config LCD_ST7789_DATA_ENDIAN_LITTLE
+ 	---help---
+ 		The RGB data endian, MSB first by default(n).
+ 
++config LCD_ST7789_STATS
++	bool "Log periodic ST7789 pixel transfer statistics"
++	default n
++	depends on !LCD_ST7789_3WIRE
++
++config LCD_ST7789_STATS_PERIOD
++	int "Transfers in each report"
++	range 1 10000
++	default 240
++	depends on LCD_ST7789_STATS
++
++config LCD_ST7789_ASYNC
++	bool "Enable explicit asynchronous full-frame writes"
++	default n
++	depends on SCHED_WORKQUEUE && !LCD_ST7789_3WIRE && LCD_DEV
++	depends on LCD_ST7789_BPP = 16 && !LCD_DYN_ORIENTATION
++	---help---
++		Use an ordered, dedicated worker with two private frame copies.
++		Only ST7789IOC_SUBMIT is asynchronous. PUTAREA stays synchronous.
++		ST7789IOC_DRAIN waits for all previous submissions.
++
+ endif # LCD_ST7789
+ 
+ config LCD_GC9A01
+diff --git a/drivers/lcd/st7789.c b/drivers/lcd/st7789.c
+index e8f6c3e..ce0d77e 100644
+--- a/drivers/lcd/st7789.c
++++ b/drivers/lcd/st7789.c
+@@ -35,6 +35,17 @@
+ #include <debug.h>
+ 
+ #include <nuttx/arch.h>
++#include <nuttx/mutex.h>
++#ifdef CONFIG_LCD_ST7789_STATS
++#  include <syslog.h>
++#  include <time.h>
++#endif
++#ifdef CONFIG_LCD_ST7789_ASYNC
++#  include <nuttx/kmalloc.h>
++#  include <nuttx/semaphore.h>
++#  include <nuttx/wqueue.h>
++#  include <nuttx/lcd/st7789_async.h>
++#endif
+ #include <nuttx/spi/spi.h>
+ #include <nuttx/lcd/lcd.h>
+ #include <nuttx/lcd/st7789.h>
+@@ -232,7 +243,7 @@ static void st7789_setarea(FAR struct st7789_dev_s *dev,
+                            uint16_t x0, uint16_t y0,
+                            uint16_t x1, uint16_t y1);
+ static void st7789_bpp(FAR struct st7789_dev_s *dev, int bpp);
+-static void st7789_wrram(FAR struct st7789_dev_s *dev,
++static int st7789_wrram(FAR struct st7789_dev_s *dev,
+                          FAR const uint8_t *buff, size_t size, size_t skip,
+                          size_t count);
+ #ifndef CONFIG_LCD_NOGETRUN
+@@ -278,6 +289,238 @@ static int st7789_setcontrast(FAR struct lcd_dev_s *dev,
+ 
+ static struct st7789_dev_s g_lcddev;
+ 
++/* AI-assisted: serialize window + pixels, including synchronous users.
++ * Only the submitting task takes this mutex. The worker never needs it.
++ */
++
++static mutex_t g_panel_lock = NXMUTEX_INITIALIZER;
++
++#ifdef CONFIG_LCD_ST7789_STATS
++static uint64_t st7789_now_us(void)
++{
++#if defined(CONFIG_ESP32S3_RT_TIMER) && defined(CONFIG_ESP32S3_EYE_LCD)
++  extern uint64_t esp32s3_rt_timer_time_us(void);
++  return esp32s3_rt_timer_time_us();
++#else
++  struct timespec ts;
++  clock_gettime(CLOCK_MONOTONIC, &ts);
++  return (uint64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
++#endif
++}
++
++static void st7789_stat_xfer(size_t bytes, uint64_t start)
++{
++  static uint32_t count;
++  static uint64_t total_us;
++  static uint64_t total_bytes;
++  static uint32_t peak;
++  uint32_t us = st7789_now_us() - start;
++
++  total_bytes += bytes;
++  total_us += us;
++  peak = us > peak ? us : peak;
++  if (++count == CONFIG_LCD_ST7789_STATS_PERIOD)
++    {
++      syslog(LOG_INFO, "st7789 n=%lu avg_us=%lu max_us=%lu bytes=%lu\n",
++             (unsigned long)count, (unsigned long)(total_us / count),
++             (unsigned long)peak, (unsigned long)total_bytes);
++      count = peak = 0;
++      total_us = total_bytes = 0;
++    }
++}
++#endif
++
++#ifdef CONFIG_LCD_ST7789_ASYNC
++#define FRAME_BYTES (ST7789_XRES * ST7789_YRES * ST7789_BYTESPP)
++
++struct st7789_slot_s
++{
++  struct work_s work;
++  sem_t ready;
++  int result;
++  FAR uint8_t *pixels;
++};
++
++static struct st7789_slot_s g_slots[2];
++static unsigned int g_next;
++static FAR struct kwork_wqueue_s *g_panel_queue;
++
++static void st7789_flush_worker(FAR void *arg)
++{
++  FAR struct st7789_slot_s *slot = arg;
++
++  st7789_setarea(&g_lcddev, 0, 0, ST7789_XRES - 1, ST7789_YRES - 1);
++  slot->result = st7789_wrram(&g_lcddev, slot->pixels, FRAME_BYTES, 0, 1);
++  nxsem_post(&slot->ready);
++}
++
++/* The caller holds g_panel_lock. No new submissions during a drain. */
++
++static int st7789_drain(bool closing)
++{
++  int i;
++  int ret;
++  int error = OK;
++
++  if (g_panel_queue != NULL)
++    {
++      for (i = 0; i < 2; i++)
++        {
++          ret = nxsem_wait_uninterruptible(&g_slots[i].ready);
++          if (ret < 0)
++            {
++              return ret;
++            }
++
++          if (g_slots[i].result < 0)
++            {
++              error = g_slots[i].result;
++              g_slots[i].result = OK;
++            }
++
++          nxsem_post(&g_slots[i].ready);
++        }
++    }
++
++  return closing ? OK : error;
++}
++
++static int st7789_submit(FAR const struct lcddev_area_s *area)
++{
++  FAR struct st7789_slot_s *slot;
++  int ret;
++
++  if (!area || !area->data || area->row_start || area->col_start ||
++      area->row_end != ST7789_YRES - 1 || area->col_end != ST7789_XRES - 1 ||
++      area->stride != ST7789_XRES * ST7789_BYTESPP)
++    {
++      return -EINVAL;
++    }
++
++  if (g_panel_queue == NULL)
++    {
++      g_panel_queue = work_queue_create("lcdtx", 110, NULL, 4096, 1);
++      if (g_panel_queue == NULL)
++        {
++          return -ENOMEM;
++        }
++
++      nxsem_init(&g_slots[0].ready, 0, 1);
++      nxsem_init(&g_slots[1].ready, 0, 1);
++      nxsem_set_protocol(&g_slots[0].ready, SEM_PRIO_NONE);
++      nxsem_set_protocol(&g_slots[1].ready, SEM_PRIO_NONE);
++    }
++
++  slot = &g_slots[g_next];
++  ret = nxsem_wait_uninterruptible(&slot->ready);
++  if (ret < 0)
++    {
++      return ret;
++    }
++
++  if (slot->result < 0)
++    {
++      ret = slot->result;
++      slot->result = OK;
++      nxsem_post(&slot->ready);
++      return ret;
++    }
++
++  if (slot->pixels == NULL)
++    {
++      slot->pixels = kmm_memalign(64, FRAME_BYTES);
++      if (!slot->pixels)
++        {
++          nxsem_post(&slot->ready);
++          return -ENOMEM;
++        }
++    }
++
++  memcpy(slot->pixels, area->data, FRAME_BYTES);
++  ret = work_queue_wq(g_panel_queue, &slot->work,
++                      st7789_flush_worker, slot, 0);
++  if (ret < 0)
++    {
++      nxsem_post(&slot->ready);
++      return ret;
++    }
++
++  g_next ^= 1;
++  return OK;
++}
++
++/* lcd_dev calls this only for the last file descriptor. */
++
++static int st7789_close(FAR struct lcd_dev_s *dev)
++{
++  int ret = nxmutex_lock(&g_panel_lock);
++  if (ret < 0)
++    {
++      return ret;
++    }
++
++  ret = st7789_drain(true);
++  if (ret == OK && g_panel_queue != NULL)
++    {
++      work_queue_free(g_panel_queue);
++      g_panel_queue = NULL;
++      for (int i = 0; i < 2; i++)
++        {
++          nxsem_destroy(&g_slots[i].ready);
++          kmm_free(g_slots[i].pixels);
++        }
++
++      memset(g_slots, 0, sizeof(g_slots));
++      g_next = 0;
++    }
++
++  nxmutex_unlock(&g_panel_lock);
++  return ret;
++}
++
++static int st7789_ioctl(FAR struct lcd_dev_s *dev, int cmd, unsigned long arg)
++{
++  int ret = nxmutex_lock(&g_panel_lock);
++  if (ret < 0)
++    {
++      return ret;
++    }
++
++  switch (cmd)
++    {
++      case ST7789IOC_SUBMIT:
++        ret = st7789_submit((FAR const struct lcddev_area_s *)arg);
++        break;
++      case ST7789IOC_DRAIN:
++        ret = st7789_drain(false);
++        break;
++      default:
++        ret = -ENOTTY;
++        break;
++    }
++
++  nxmutex_unlock(&g_panel_lock);
++  return ret;
++}
++#endif
++
++static int st7789_lock_panel(void)
++{
++  int ret = nxmutex_lock(&g_panel_lock);
++#ifdef CONFIG_LCD_ST7789_ASYNC
++  if (ret >= 0)
++    {
++      ret = st7789_drain(false);
++      if (ret < 0)
++        {
++          nxmutex_unlock(&g_panel_lock);
++        }
++    }
++#endif
++  return ret;
++}
++
++
+ /****************************************************************************
+  * Private Functions
+  ****************************************************************************/
+@@ -610,11 +853,12 @@ static void st7789_bpp(FAR struct st7789_dev_s *dev, int bpp)
+  *
+  ****************************************************************************/
+ 
+-static void st7789_wrram(FAR struct st7789_dev_s *dev,
++static int st7789_wrram(FAR struct st7789_dev_s *dev,
+                          FAR const uint8_t *buff, size_t size, size_t skip,
+                          size_t count)
+ {
+   size_t i;
++  int ret = OK;
+ #ifdef CONFIG_LCD_ST7789_3WIRE
+   size_t j;
+ #endif
+@@ -652,6 +896,29 @@ static void st7789_wrram(FAR struct st7789_dev_s *dev,
+ 
+       SPI_SNDBLOCK(dev->spi, rowbuff, size);
+     }
++#else
++#ifdef CONFIG_LCD_ST7789_STATS
++  uint64_t start = st7789_now_us();
++#endif
++
++#if defined(CONFIG_ESP32S3_EYE_LCD) && defined(CONFIG_LCD_ST7789_DATA_ENDIAN_LITTLE)
++  /* RAMCTRL is little endian. Use byte transfers for both SPI paths:
++   * ESP32-S3 polling swaps 16-bit words, whereas GDMA sends raw bytes.
++   */
++
++  st7789_select(dev->spi, 8);
++  for (i = 0; i < count; i++)
++    {
++      SPI_SNDBLOCK(dev->spi, buff + i * (size + skip), size);
++#ifdef CONFIG_ESP32S3_SPI_DMA
++      extern int esp32s3_eye_spi_result(FAR struct spi_dev_s *spi);
++      ret = esp32s3_eye_spi_result(dev->spi);
++      if (ret < 0)
++        {
++          break;
++        }
++#endif
++    }
+ #else
+   st7789_select(dev->spi, ST7789_BYTESPP * LCD_ST7789_SPI_BITS);
+ 
+@@ -660,9 +927,17 @@ static void st7789_wrram(FAR struct st7789_dev_s *dev,
+       SPI_SNDBLOCK(dev->spi, buff + (i * (size + skip)),
+                    size / ST7789_BYTESPP);
+     }
++#endif
+ #endif
+ 
+   st7789_deselect(dev->spi);
++#ifdef CONFIG_LCD_ST7789_STATS
++  if (ret == OK)
++    {
++      st7789_stat_xfer(size * count, start);
++    }
++#endif
++  return ret;
+ }
+ 
+ /****************************************************************************
+@@ -742,12 +1017,23 @@ static int st7789_putrun(FAR struct lcd_dev_s *dev,
+   FAR struct st7789_dev_s *priv = (FAR struct st7789_dev_s *)dev;
+ 
+   ginfo("row: %d col: %d npixels: %d\n", row, col, npixels);
+-  DEBUGASSERT(buffer && ((uintptr_t)buffer & 1) == 0);
++  if (!buffer || ((uintptr_t)buffer & 1) || row >= ST7789_YRES ||
++      col >= ST7789_XRES || !npixels || npixels > ST7789_XRES - col)
++    {
++      return -EINVAL;
++    }
++
++  int ret = st7789_lock_panel();
++  if (ret < 0)
++    {
++      return ret;
++    }
+ 
+   st7789_setarea(priv, col, row, col + npixels - 1, row);
+-  st7789_wrram(priv, buffer, npixels * ST7789_BYTESPP, 0, 1);
++  ret = st7789_wrram(priv, buffer, npixels * ST7789_BYTESPP, 0, 1);
+ 
+-  return OK;
++  nxmutex_unlock(&g_panel_lock);
++  return ret;
+ }
+ 
+ /****************************************************************************
+@@ -783,7 +1069,18 @@ static int st7789_putarea(FAR struct lcd_dev_s *dev,
+   ginfo("row_start: %d row_end: %d col_start: %d col_end: %d\n",
+          row_start, row_end, col_start, col_end);
+ 
+-  DEBUGASSERT(buffer && ((uintptr_t)buffer & 1) == 0);
++  if (!buffer || ((uintptr_t)buffer & 1) || row_start > row_end || col_start > col_end ||
++      (unsigned)row_end >= ST7789_YRES || (unsigned)col_end >= ST7789_XRES ||
++      stride < row_size)
++    {
++      return -EINVAL;
++    }
++
++  int ret = st7789_lock_panel();
++  if (ret < 0)
++    {
++      return ret;
++    }
+ 
+   st7789_setarea(priv, col_start, row_start, col_end, row_end);
+ 
+@@ -797,17 +1094,18 @@ static int st7789_putarea(FAR struct lcd_dev_s *dev,
+       /* simpler case, we can just send the whole buffer */
+ 
+       ginfo("Using full screen/full row mode\n");
+-      st7789_wrram(priv, buffer, rows * row_size, 0, 1);
++      ret = st7789_wrram(priv, buffer, rows * row_size, 0, 1);
+     }
+   else
+     {
+       /* We have to go row by row */
+ 
+       ginfo("Falling-back to row by row mode\n");
+-      st7789_wrram(priv, buffer, row_size, stride - row_size, rows);
++      ret = st7789_wrram(priv, buffer, row_size, stride - row_size, rows);
+     }
+ 
+-  return OK;
++  nxmutex_unlock(&g_panel_lock);
++  return ret;
+ }
+ 
+ /****************************************************************************
+@@ -834,11 +1132,22 @@ static int st7789_getrun(FAR struct lcd_dev_s *dev,
+   FAR uint16_t *dest = (FAR uint16_t *)buffer;
+ 
+   ginfo("row: %d col: %d npixels: %d\n", row, col, npixels);
+-  DEBUGASSERT(buffer && ((uintptr_t)buffer & 1) == 0);
++  if (!buffer || ((uintptr_t)buffer & 1) || row >= ST7789_YRES ||
++      col >= ST7789_XRES || !npixels || npixels > ST7789_XRES - col)
++    {
++      return -EINVAL;
++    }
++
++  int ret = st7789_lock_panel();
++  if (ret < 0)
++    {
++      return ret;
++    }
+ 
+   st7789_setarea(priv, col, row, col + npixels - 1, row);
+   st7789_rdram(priv, dest, npixels);
+ 
++  nxmutex_unlock(&g_panel_lock);
+   return OK;
+ }
+ #endif
+@@ -916,6 +1225,12 @@ static int st7789_setpower(FAR struct lcd_dev_s *dev, int power)
+   lcdinfo("power: %d\n", power);
+   DEBUGASSERT((unsigned)power <= CONFIG_LCD_MAXPOWER);
+ 
++  int ret = st7789_lock_panel();
++  if (ret < 0)
++    {
++      return ret;
++    }
++
+   /* Set new power level */
+ 
+   if (power > 0)
+@@ -939,6 +1254,7 @@ static int st7789_setpower(FAR struct lcd_dev_s *dev, int power)
+       priv->power = 0;
+     }
+ 
++  nxmutex_unlock(&g_panel_lock);
+   return OK;
+ }
+ 
+@@ -1009,6 +1325,10 @@ FAR struct lcd_dev_s *st7789_lcdinitialize(FAR struct spi_dev_s *spi)
+   priv->dev.getcontrast  = st7789_getcontrast;
+   priv->dev.setcontrast  = st7789_setcontrast;
+   priv->spi              = spi;
++#ifdef CONFIG_LCD_ST7789_ASYNC
++  priv->dev.ioctl        = st7789_ioctl;
++  priv->dev.close        = st7789_close;
++#endif
+ 
+ #ifdef CONFIG_LCD_DYN_ORIENTATION
+   g_lcddev.xoff = xoff;
+diff --git a/include/nuttx/lcd/st7789_async.h b/include/nuttx/lcd/st7789_async.h
+new file mode 100644
+index 0000000..29d0daa
+--- /dev/null
++++ b/include/nuttx/lcd/st7789_async.h
+@@ -0,0 +1,16 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++/* AI-assisted: opt-in ST7789 full-frame queue, RGB565 only. */
++#ifndef __INCLUDE_NUTTX_LCD_ST7789_ASYNC_H
++#define __INCLUDE_NUTTX_LCD_ST7789_ASYNC_H
++
++#include <nuttx/config.h>
++#include <nuttx/lcd/lcd_dev.h>
++
++#ifdef CONFIG_LCD_ST7789_ASYNC
++/* SUBMIT copies a full, tightly packed lcddev_area_s before returning.
++ * DRAIN takes no argument and waits for all earlier writes.
++ */
++#  define ST7789IOC_SUBMIT _LCDIOC(18)
++#  define ST7789IOC_DRAIN  _LCDIOC(19)
++#endif
++#endif

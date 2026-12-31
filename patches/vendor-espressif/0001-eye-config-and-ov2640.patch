@@ -1,0 +1,287 @@
+diff --git a/boards/esp32s3/esp32s3-eye/configs/openvela/defconfig b/boards/esp32s3/esp32s3-eye/configs/openvela/defconfig
+index 4338be7..c3c6ab7 100644
+--- a/boards/esp32s3/esp32s3-eye/configs/openvela/defconfig
++++ b/boards/esp32s3/esp32s3-eye/configs/openvela/defconfig
+@@ -66,7 +66,7 @@ CONFIG_ESP32S3_SPIRAM_MODE_OCT=y
+ CONFIG_ESP32S3_USBSERIAL=y
+ CONFIG_ESP32S3_WIFI=y
+ CONFIG_EXAMPLES_BUTTONS=y
+-CONFIG_EXAMPLES_CAMERA=y
++CONFIG_EXAMPLES_EYECAM=y
+ CONFIG_EXAMPLES_HELLO=y
+ CONFIG_EXAMPLES_LEDS=y
+ CONFIG_EXAMPLES_LVGLDEMO=y
+@@ -79,7 +79,7 @@ CONFIG_GRAPHICS_LVGL=y
+ CONFIG_HAVE_CXXINITIALIZE=y
+ CONFIG_IDLETHREAD_STACKSIZE=3072
+ CONFIG_INIT_ENTRYPOINT="nsh_main"
+-CONFIG_INIT_STACKSIZE=3072
++CONFIG_INIT_STACKSIZE=8192
+ CONFIG_INPUT=y
+ CONFIG_INPUT_BUTTONS=y
+ CONFIG_INPUT_BUTTONS_LOWER=y
+@@ -208,3 +208,21 @@ CONFIG_WIRELESS_WAPI=y
+ CONFIG_WIRELESS_WAPI_CMDTOOL=y
+ CONFIG_WIRELESS_WAPI_INITCONF=y
+ CONFIG_WIRELESS_WAPI_STACKSIZE=8192
++
++# ESP32-S3-EYE OV2640 and ST7789 lab
++CONFIG_ESP32S3_CAM_XCLK_LEDC=y
++CONFIG_ESP32S3_LEDC_CHANNEL0_PIN=15
++CONFIG_ESP32S3_SPI_DMA=y
++CONFIG_ESP32S3_SPI_DMA_BUFSIZE=32768
++CONFIG_ESP32S3_SPI_DMATHRESHOLD=64
++CONFIG_LCD_ST7789_DATA_ENDIAN_LITTLE=y
++CONFIG_LCD_ST7789_STATS=y
++CONFIG_LCD_ST7789_STATS_PERIOD=240
++CONFIG_LCD_ST7789_ASYNC=y
++CONFIG_SCHED_LPWORK=y
++CONFIG_SCHED_LPWORKSTACKSIZE=4096
++CONFIG_SCHED_CPULOAD_SYSCLK=y
++CONFIG_EXAMPLES_LCDBENCH=y
++CONFIG_EXAMPLES_LOADGEN=y
++CONFIG_LIBC_FLOATINGPOINT=y
++CONFIG_FS_TMPFS=y
+diff --git a/boards/esp32s3/esp32s3-eye/src/esp32s3-eye.h b/boards/esp32s3/esp32s3-eye/src/esp32s3-eye.h
+index bf6d719..848219b 100644
+--- a/boards/esp32s3/esp32s3-eye/src/esp32s3-eye.h
++++ b/boards/esp32s3/esp32s3-eye/src/esp32s3-eye.h
+@@ -75,6 +75,9 @@
+  ****************************************************************************/
+ 
+ int esp32s3_bringup(void);
++#ifdef CONFIG_ESP32S3_CAM
++int board_camera_initialize(void);
++#endif
+ 
+ /****************************************************************************
+  * Name: esp32s3_gpio_init
+diff --git a/boards/esp32s3/esp32s3-eye/src/esp32s3_board_camera.c b/boards/esp32s3/esp32s3-eye/src/esp32s3_board_camera.c
+index f18f80c..69ac927 100644
+--- a/boards/esp32s3/esp32s3-eye/src/esp32s3_board_camera.c
++++ b/boards/esp32s3/esp32s3-eye/src/esp32s3_board_camera.c
+@@ -386,24 +386,65 @@ static bool ov2640_is_available(FAR struct imgsensor_s* sensor)
+     return true;
+ }
+ 
+-static void ov2640_start_xclk(void)
++/* AI-assisted: route the board clock once. Do not claim that the
++ * sensor is responding until SCCB reads its product ID on open.
++ */
++
++static int ov2640_start_xclk(void)
+ {
+     FAR struct pwm_lowerhalf_s *pwm;
+-    struct pwm_info_s info;
++    struct pwm_info_s info = { 0 };
++    int ret;
+ 
+     pwm = esp32s3_ledc_init(0);
+-    if (pwm == NULL) {
+-        syslog(LOG_ERR, "CAM: LEDC init failed\n");
+-        return;
++    if (!pwm) {
++        return -ENODEV;
+     }
+ 
+-    pwm->ops->setup(pwm);
++    ret = pwm->ops->setup(pwm);
++    if (ret < 0) {
++        return ret;
++    }
+ 
+     info.frequency = 20000000;
+     info.duty = (ub16_t)(65536 / 2);
++    ret = pwm->ops->start(pwm, &info);
++    if (ret < 0) {
++        pwm->ops->shutdown(pwm);
++    }
+ 
+-    pwm->ops->start(pwm, &info);
+-    syslog(LOG_INFO, "CAM: LEDC XCLK 20MHz started on GPIO15\n");
++    return ret;
++}
++
++static int ov2640_probe(FAR struct i2c_master_s *i2c)
++{
++    uint8_t reg = 0x0a;
++    uint8_t pid = 0;
++    struct i2c_msg_s msg = {
++        .frequency = OV2640_I2C_FREQ, .addr = OV2640_I2C_ADDR,
++        .buffer = &reg, .length = 1
++    };
++    int ret = ov2640_write_reg(i2c, 0xff, 1);
++
++    /* SCCB read uses a STOP between address and data phases. */
++
++    if (ret >= 0) {
++        ret = I2C_TRANSFER(i2c, &msg, 1);
++    }
++
++    if (ret >= 0) {
++        msg.flags = I2C_M_READ;
++        msg.buffer = &pid;
++        ret = I2C_TRANSFER(i2c, &msg, 1);
++    }
++
++    if (ret < 0 || pid != 0x26) {
++        syslog(LOG_ERR, "OV2640: PID=0x%02x SCCB=%d, check XCLK/I2C0\n",
++               pid, ret);
++        return ret < 0 ? ret : -ENODEV;
++    }
++
++    return OK;
+ }
+ 
+ static int ov2640_init(FAR struct imgsensor_s* sensor)
+@@ -411,20 +452,22 @@ static int ov2640_init(FAR struct imgsensor_s* sensor)
+     FAR struct i2c_master_s* i2c;
+     int ret;
+ 
+-    ov2640_start_xclk();
+-    syslog(LOG_INFO, "CAM: LEDC XCLK started on GPIO15\n");
+     up_mdelay(50);
+-
+     i2c = esp32s3_i2cbus_initialize(OV2640_I2C_BUS);
+     if (i2c == NULL) {
+         return -ENODEV;
+     }
+ 
++    ret = ov2640_probe(i2c);
++    if (ret < 0) {
++        goto out;
++    }
++
+     /* 1. Soft reset */
+ 
+     ret = WRITE_REGS(i2c, g_ov2640_reset);
+     if (ret < 0) {
+-        return ret;
++        goto out;
+     }
+ 
+     up_mdelay(10);
+@@ -433,35 +476,35 @@ static int ov2640_init(FAR struct imgsensor_s* sensor)
+ 
+     ret = WRITE_REGS(i2c, g_ov2640_cif_base);
+     if (ret < 0) {
+-        return ret;
++        goto out;
+     }
+ 
+     /* 3. CIF mode transition (DSP window + CTRL2/CTRLI) */
+ 
+     ret = WRITE_REGS(i2c, g_ov2640_to_cif);
+     if (ret < 0) {
+-        return ret;
++        goto out;
+     }
+ 
+     /* 4. QVGA zoom window */
+ 
+     ret = WRITE_REGS(i2c, g_ov2640_qvga_window);
+     if (ret < 0) {
+-        return ret;
++        goto out;
+     }
+ 
+     /* 5. Clock config */
+ 
+     ret = WRITE_REGS(i2c, g_ov2640_clock);
+     if (ret < 0) {
+-        return ret;
++        goto out;
+     }
+ 
+     /* 6. Enable DSP */
+ 
+     ret = WRITE_REGS(i2c, g_ov2640_dsp_en);
+     if (ret < 0) {
+-        return ret;
++        goto out;
+     }
+ 
+     up_mdelay(10);
+@@ -470,11 +513,13 @@ static int ov2640_init(FAR struct imgsensor_s* sensor)
+ 
+     ret = WRITE_REGS(i2c, g_ov2640_rgb565);
+     if (ret < 0) {
+-        return ret;
++        goto out;
+     }
+ 
+     syslog(LOG_INFO, "OV2640 sensor configured for QVGA RGB565\n");
+-    return OK;
++out:
++    esp32s3_i2cbus_uninitialize(i2c);
++    return ret < 0 ? ret : OK;
+ }
+ 
+ static int ov2640_uninit(FAR struct imgsensor_s* sensor)
+@@ -494,6 +539,13 @@ static int ov2640_validate(FAR struct imgsensor_s* sensor,
+     FAR imgsensor_format_t* datafmts,
+     FAR imgsensor_interval_t* interval)
+ {
++    if (type != IMGSENSOR_STREAM_TYPE_VIDEO || nr_datafmts != 1 ||
++        !datafmts || datafmts[0].width != QVGA_WIDTH ||
++        datafmts[0].height != QVGA_HEIGHT ||
++        datafmts[0].pixelformat != IMGSENSOR_PIX_FMT_RGB565) {
++        return -EINVAL;
++    }
++
+     return OK;
+ }
+ 
+@@ -503,9 +555,7 @@ static int ov2640_start_capture(FAR struct imgsensor_s* sensor,
+     FAR imgsensor_format_t* datafmts,
+     FAR imgsensor_interval_t* interval)
+ {
+-    /* Sensor is always streaming after init, nothing to do */
+-
+-    return OK;
++    return ov2640_validate(sensor, type, nr_datafmts, datafmts, interval);
+ }
+ 
+ static int ov2640_stop_capture(FAR struct imgsensor_s* sensor,
+@@ -536,32 +586,23 @@ int board_camera_initialize(void)
+     FAR struct imgsensor_s *sensors[1];
+     int ret;
+ 
+-    syslog(LOG_INFO, "CAM: T1 board_camera_initialize start\n");
+-
+     imgdata = esp32s3_cam_initialize();
+-    syslog(LOG_INFO, "CAM: T2 esp32s3_cam_initialize -> %p\n", imgdata);
+     if (imgdata == NULL) {
+-        syslog(LOG_ERR, "ERROR: esp32s3_cam_initialize failed\n");
+         return -ENODEV;
+     }
+ 
+-    ov2640_start_xclk();
+-    syslog(LOG_INFO, "CAM: T3 LEDC XCLK started\n");
+-
+-    imgdata_register(imgdata);
+-    syslog(LOG_INFO, "CAM: T4 imgdata_register done\n");
+-
+-    imgsensor_register(&g_ov2640_sensor);
+-    syslog(LOG_INFO, "CAM: T5 imgsensor_register done\n");
++    ret = ov2640_start_xclk();
++    if (ret < 0) {
++        syslog(LOG_ERR, "CAM: cannot start LEDC XCLK: %d\n", ret);
++        return ret;
++    }
+ 
+-    sensors[0] = &g_ov2640_sensor;
+-    ret = capture_register("/dev/video0", imgdata, sensors, 1);
+-    syslog(LOG_INFO, "CAM: T6 capture_register -> %d\n", ret);
++    ret = imgsensor_register(&g_ov2640_sensor);
+     if (ret < 0) {
+-        syslog(LOG_ERR, "ERROR: capture_register failed: %d\n", ret);
+         return ret;
+     }
+ 
+-    syslog(LOG_INFO, "CAM: T7 all done\n");
+-    return OK;
++    imgdata_register(imgdata);
++    sensors[0] = &g_ov2640_sensor;
++    return capture_register("/dev/video0", imgdata, sensors, 1);
+ }

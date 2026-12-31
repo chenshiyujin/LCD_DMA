@@ -1,0 +1,675 @@
+diff --git a/arch/xtensa/src/esp32s3/Kconfig b/arch/xtensa/src/esp32s3/Kconfig
+index 6ce5f14..4a0154d 100644
+--- a/arch/xtensa/src/esp32s3/Kconfig
++++ b/arch/xtensa/src/esp32s3/Kconfig
+@@ -888,6 +888,13 @@ config ESP32S3_CAM
+ 
+ if ESP32S3_CAM
+ 
++config ESP32S3_CAM_XCLK_LEDC
++	bool "Board supplies XCLK using LEDC"
++	depends on ESP32S3_LEDC
++	default n
++	---help---
++		Leave XCLK routing to the board when LEDC drives the sensor.
++
+ config ESP32S3_CAM_XCLK_PIN
+ 	int "CAM XCLK pin"
+ 	default 15
+diff --git a/arch/xtensa/src/esp32s3/esp32s3_cam.c b/arch/xtensa/src/esp32s3/esp32s3_cam.c
+index 8c4e9fe..30e3e39 100644
+--- a/arch/xtensa/src/esp32s3/esp32s3_cam.c
++++ b/arch/xtensa/src/esp32s3/esp32s3_cam.c
+@@ -36,7 +36,8 @@
+ #include <nuttx/spinlock.h>
+ #include <nuttx/kmalloc.h>
+ #include <nuttx/semaphore.h>
+-#include <nuttx/cache.h>
++#include "esp32s3/rom/cache.h"
++#include "hardware/esp32s3_soc.h"
+ #include <nuttx/wqueue.h>
+ #include <nuttx/video/imgdata.h>
+ 
+@@ -89,6 +90,8 @@ struct esp32s3_cam_s
+   struct imgdata_s data;
+ 
+   bool capturing;
++  bool streaming;
++  bool parked;
+ 
+   int cpuint;
+   uint8_t cpu;
+@@ -203,24 +206,70 @@ static void esp32s3_cam_setup_dma(struct esp32s3_cam_s *priv)
+     }
+ }
+ 
++static void esp32s3_cam_arm(struct esp32s3_cam_s *priv);
++
++/* AI-assisted: one VSYNC pair completes a DMA transfer. V4L2 returns
++ * the next USERPTR via set_buf() from inside cb(), without another
++ * START_CAPTURE. Only rearm after the callback releases the V4L2 lock.
++ */
++
+ static void frame_complete_worker(void *arg)
+ {
+   struct esp32s3_cam_s *priv = (struct esp32s3_cam_s *)arg;
+ 
+-  if (priv->cb == NULL || priv->fb == NULL)
++  irqstate_t flags;
++  imgdata_capture_t cb;
++  void *cb_arg;
++  uint8_t *dst;
++  uint32_t bytes = 0;
++  uint32_t i;
++  bool valid;
++
++  flags = spin_lock_irqsave(&priv->lock);
++  cb = priv->cb;
++  cb_arg = priv->cb_arg;
++  dst = priv->v4l2_buf;
++  priv->v4l2_buf = NULL;
++  valid = priv->streaming && cb && dst && priv->fb;
++  spin_unlock_irqrestore(&priv->lock, flags);
++  if (!valid)
+     {
+       return;
+     }
+ 
+-  up_invalidate_dcache((uintptr_t)priv->fb,
+-                       (uintptr_t)priv->fb + priv->fb_size);
++  for (i = 0; i < ESP32S3_CAM_DMADESC_NUM && bytes < priv->fb_size; i++)
++    {
++      uint32_t ctrl = priv->dmadesc[i].ctrl;
++      if (ctrl & ESP32S3_DMA_CTRL_OWN)
++        {
++          break;
++        }
++
++      bytes += (ctrl >> ESP32S3_DMA_CTRL_DATALEN_S) &
++               ESP32S3_DMA_CTRL_DATALEN_V;
++    }
++
++  valid = priv->parked && bytes >= priv->fb_size;
++  if (valid && esp32s3_ptr_extram(priv->fb))
++    {
++      valid = Cache_Invalidate_Addr((uintptr_t)priv->fb,
++                                    priv->fb_alloc) == 0;
++    }
+ 
+-  if (priv->v4l2_buf != NULL)
++  if (valid)
++    {
++      memcpy(dst, priv->fb, priv->fb_size);
++    }
++
++  cb(valid ? 0 : 1, valid ? priv->fb_size : 0, &priv->frame_ts, cb_arg);
++
++  flags = spin_lock_irqsave(&priv->lock);
++  if (priv->streaming && priv->v4l2_buf && !priv->capturing)
+     {
+-      memcpy(priv->v4l2_buf, priv->fb, priv->fb_size);
++      esp32s3_cam_arm(priv);
+     }
+ 
+-  priv->cb(0, priv->fb_size, &priv->frame_ts, priv->cb_arg);
++  spin_unlock_irqrestore(&priv->lock, flags);
+ }
+ 
+ /****************************************************************************
+@@ -234,6 +283,7 @@ static void frame_complete_worker(void *arg)
+ static int IRAM_ATTR cam_interrupt(int irq, void *context, void *arg)
+ {
+   struct esp32s3_cam_s *priv = (struct esp32s3_cam_s *)arg;
++  irqstate_t flags = spin_lock_irqsave(&priv->lock);
+   uint32_t status = getreg32(LCD_CAM_LC_DMA_INT_ST_REG);
+ 
+   if (status & LCD_CAM_CAM_VSYNC_INT_ST_M)
+@@ -275,20 +325,25 @@ static int IRAM_ATTR cam_interrupt(int irq, void *context, void *arg)
+ 
+               /* Bounded wait for DMA to park */
+ 
++              priv->parked = false;
+               for (int tries = 1000; tries > 0; tries--)
+                 {
+                   uint32_t regaddr = DMA_IN_LINK_CH0_REG +
+                       priv->dma_channel * GDMA_REG_OFFSET;
+                   if (getreg32(regaddr) & DMA_INLINK_PARK_CH0)
+                     {
++                      priv->parked = true;
+                       break;
+                     }
+                 }
+ 
+               priv->capturing = false;
+               gettimeofday(&priv->frame_ts, NULL);
+-              work_queue(LPWORK, &priv->frame_work,
+-                         frame_complete_worker, priv, 0);
++              if (work_queue(LPWORK, &priv->frame_work,
++                             frame_complete_worker, priv, 0) < 0)
++                {
++                  priv->streaming = false;
++                }
+             }
+         }
+     }
+@@ -301,6 +356,7 @@ static int IRAM_ATTR cam_interrupt(int irq, void *context, void *arg)
+                LCD_CAM_LC_DMA_INT_CLR_REG);
+     }
+ 
++  spin_unlock_irqrestore(&priv->lock, flags);
+   return 0;
+ }
+ 
+@@ -446,10 +502,8 @@ static int esp32s3_cam_config(struct esp32s3_cam_s *priv)
+   /* Configure CAM_CTRL1 after reset:
+    *   - VSYNC filter enable
+    *   - REC_DATA_BYTELEN = DMA node size - 1 (controls in_suc_eof)
+-   *   Note: 8-bit DVP sensor outputs BE RGB565 (high byte first).
+-   *         CAM_BYTE_ORDER only reverses bits within a byte in
+-   *         1-byte mode, so HW byte swap is not available here.
+-   *         Application must swap bytes if LE RGB565 is needed.
++   *   The EYE board selects byte order in the OV2640 DSP. In 8-bit
++   *   DVP mode CAM_BYTE_ORDER would reverse bits within a byte.
+    */
+ 
+   regval = LCD_CAM_CAM_VSYNC_FILTER_EN_M |
+@@ -467,15 +521,15 @@ static int esp32s3_cam_config(struct esp32s3_cam_s *priv)
+ 
+   putreg32(0, LCD_CAM_CAM_RGB_YUV_REG);
+ 
+-  CLR_GDMA_CH_BITS(DMA_IN_CONF0_CH0_REG, priv->dma_channel,
+-                   DMA_INDSCR_BURST_EN_CH0_M |
+-                   DMA_IN_DATA_BURST_EN_CH0_M);
+-
+   if (esp32s3_cam_dmasetup(priv) != OK)
+     {
+       return -ENOMEM;
+     }
+ 
++  CLR_GDMA_CH_BITS(DMA_IN_CONF0_CH0_REG, priv->dma_channel,
++                   DMA_INDSCR_BURST_EN_CH0_M |
++                   DMA_IN_DATA_BURST_EN_CH0_M);
++
+   /* Disable all LCD_CAM interrupts and clear pending */
+ 
+   putreg32(0, LCD_CAM_LC_DMA_INT_ENA_REG);
+@@ -500,13 +554,23 @@ static int esp32s3_cam_config(struct esp32s3_cam_s *priv)
+                                    ESP32S3_PERIPH_LCD_CAM,
+                                    ESP32S3_INT_PRIO_DEF,
+                                    ESP32S3_CPUINT_LEVEL);
+-  DEBUGASSERT(priv->cpuint >= 0);
++  if (priv->cpuint < 0)
++    {
++      spin_unlock_irqrestore(&priv->lock, flags);
++      esp32s3_dma_release(priv->dma_channel);
++      return priv->cpuint;
++    }
+ 
+   /* 2) Attach handler (mapping now exists, so IRQ is valid) */
+ 
+   ret = irq_attach(ESP32S3_IRQ_LCD_CAM, cam_interrupt, priv);
+-  DEBUGASSERT(ret == 0);
+-  UNUSED(ret);
++  if (ret < 0)
++    {
++      esp32s3_teardown_irq(priv->cpu, ESP32S3_PERIPH_LCD_CAM, priv->cpuint);
++      spin_unlock_irqrestore(&priv->lock, flags);
++      esp32s3_dma_release(priv->dma_channel);
++      return ret;
++    }
+ 
+   /* 3) Clear any spurious interrupt that fired during setup */
+ 
+@@ -532,6 +596,8 @@ static int esp32s3_cam_init(struct imgdata_s *data)
+   struct esp32s3_cam_s *priv = (struct esp32s3_cam_s *)data;
+ 
+   priv->capturing = false;
++  priv->streaming = false;
++  priv->v4l2_buf = NULL;
+   priv->cb = NULL;
+   priv->cb_arg = NULL;
+   priv->fb = NULL;
+@@ -547,9 +613,7 @@ static int esp32s3_cam_init(struct imgdata_s *data)
+ 
+   esp32s3_cam_gpio_config();
+ 
+-  /* Enable clock and configure XCLK */
+-
+-  esp32s3_cam_enableclk();
++  /* Clock is already enabled by esp32s3_cam_initialize(). */
+ 
+   /* Configure CAM controller */
+ 
+@@ -565,7 +629,7 @@ static int esp32s3_cam_uninit(struct imgdata_s *data)
+   struct esp32s3_cam_s *priv = (struct esp32s3_cam_s *)data;
+   uint32_t regval;
+ 
+-  work_cancel_sync(LPWORK, &priv->frame_work);
++  esp32s3_cam_stop_capture(data);
+ 
+   /* Stop capture */
+ 
+@@ -575,6 +639,7 @@ static int esp32s3_cam_uninit(struct imgdata_s *data)
+ 
+   /* Disable interrupt */
+ 
++  modifyreg32(LCD_CAM_LC_DMA_INT_ENA_REG, LCD_CAM_CAM_VSYNC_INT_ENA_M, 0);
+   up_disable_irq(ESP32S3_IRQ_LCD_CAM);
+   irq_detach(ESP32S3_IRQ_LCD_CAM);
+   esp32s3_teardown_irq(priv->cpu, ESP32S3_PERIPH_LCD_CAM, priv->cpuint);
+@@ -613,42 +678,55 @@ static int esp32s3_cam_set_buf(struct imgdata_s *data,
+   uint32_t needed_size;
+   uint32_t alloc_size;
+ 
+-  priv->width  = datafmts[IMGDATA_FMT_MAIN].width;
+-  priv->height = datafmts[IMGDATA_FMT_MAIN].height;
+-  priv->pixfmt = datafmts[IMGDATA_FMT_MAIN].pixelformat;
+-
+-  if (addr != NULL && size > 0)
++  int ret = esp32s3_cam_validate_frame_setting(data, nr_datafmts,
++                                                 datafmts, NULL);
++  if (ret < 0 || !addr)
+     {
+-      needed_size = size;
+-      priv->v4l2_buf = addr;
++      return ret < 0 ? ret : -EINVAL;
+     }
+-  else
++
++  /* USERPTR length is capacity, not the number of pixels captured. */
++
++  needed_size = datafmts[0].width * datafmts[0].height * 2;
++  if (size < needed_size)
+     {
+-      needed_size = priv->width * priv->height * 2;
+-      priv->v4l2_buf = NULL;
++      return -EINVAL;
+     }
+ 
+-  alloc_size = needed_size + ESP32S3_CAM_HALF_BUF_SIZE * 3;
+-
++  alloc_size = ((needed_size + 63) & ~63u) + ESP32S3_CAM_HALF_BUF_SIZE * 3;
+   if (priv->fb == NULL || priv->fb_size != needed_size)
+     {
+-      if (priv->fb != NULL)
++      uint8_t *fb;
++      if (priv->streaming)
+         {
+-          kmm_free(priv->fb);
+-          priv->fb = NULL;
++          return -EBUSY;
+         }
+ 
+-      priv->fb = kmm_memalign(64, alloc_size);
+-      if (!priv->fb)
++      fb = kmm_memalign(64, alloc_size);
++      if (fb == NULL)
+         {
+-          snerr("ERROR: Failed to allocate frame buffer\n");
+           return -ENOMEM;
+         }
+ 
++      if (esp32s3_ptr_extram(fb) &&
++          Cache_WriteBack_Addr((uintptr_t)fb, alloc_size) != 0)
++        {
++          kmm_free(fb);
++          return -EIO;
++        }
++
++      kmm_free(priv->fb);
++      priv->fb = fb;
+       priv->fb_size = needed_size;
+       priv->fb_alloc = alloc_size;
+     }
+ 
++  priv->width = datafmts[0].width;
++  priv->height = datafmts[0].height;
++  priv->pixfmt = datafmts[0].pixelformat;
++  irqstate_t flags = spin_lock_irqsave(&priv->lock);
++  priv->v4l2_buf = addr;
++  spin_unlock_irqrestore(&priv->lock, flags);
+   return OK;
+ }
+ 
+@@ -661,19 +739,18 @@ static int esp32s3_cam_validate_frame_setting(struct imgdata_s *data,
+                                imgdata_format_t *datafmts,
+                                imgdata_interval_t *interval)
+ {
+-  if (nr_datafmts < 1 || !datafmts)
++  if (nr_datafmts != 1 || !datafmts ||
++      datafmts[0].pixelformat != IMGDATA_PIX_FMT_RGB565 ||
++      !datafmts[0].width || !datafmts[0].height)
+     {
+       return -EINVAL;
+     }
+ 
+-  /* Pixel format is validated by the sensor driver (imgsensor);
+-   * imgdata only checks that width and height are non-zero.
+-   */
+-
+-  if (datafmts[IMGDATA_FMT_MAIN].width == 0 ||
+-      datafmts[IMGDATA_FMT_MAIN].height == 0)
++  if (datafmts[0].height > (ESP32S3_CAM_DMADESC_NUM *
++      ESP32S3_CAM_DMA_BUFLEN - ESP32S3_CAM_HALF_BUF_SIZE * 3) /
++      2 / datafmts[0].width)
+     {
+-      return -EINVAL;
++      return -E2BIG;
+     }
+ 
+   return OK;
+@@ -691,34 +768,36 @@ static int esp32s3_cam_start_capture(struct imgdata_s *data,
+                                void *arg)
+ {
+   struct esp32s3_cam_s *priv = (struct esp32s3_cam_s *)data;
+-  uint32_t regval;
+-
+-  if (priv->capturing)
+-    {
+-      return -EBUSY;
+-    }
++  irqstate_t flags = spin_lock_irqsave(&priv->lock);
+ 
+-  if (!priv->fb)
++  if (priv->streaming || !priv->fb || !priv->v4l2_buf || !callback)
+     {
++      spin_unlock_irqrestore(&priv->lock, flags);
+       return -EINVAL;
+     }
+ 
+   priv->cb = callback;
+   priv->cb_arg = arg;
++  priv->streaming = true;
++  esp32s3_cam_arm(priv);
++  spin_unlock_irqrestore(&priv->lock, flags);
++  return OK;
++}
++
++/* Called with priv->lock held. Never allocate, copy frames or sleep here. */
++
++static void esp32s3_cam_arm(struct esp32s3_cam_s *priv)
++{
++  uint32_t regval;
+   priv->fb_pos = 0;
+   priv->vsync_cnt = 0;
+   priv->dma_received = 0;
+   priv->dma_desc_offset = 0;
+ 
+-  memset(priv->fb, 0, priv->fb_alloc);
+-
+   /* Rebuild DMA descriptors (reset OWN bits consumed by prior DMA) */
+ 
+   esp32s3_cam_setup_dma(priv);
+ 
+-  up_clean_dcache((uintptr_t)priv->fb,
+-                  (uintptr_t)priv->fb + priv->fb_alloc);
+-
+   /* Stop CAM first */
+ 
+   regval = getreg32(LCD_CAM_CAM_CTRL1_REG);
+@@ -757,15 +836,12 @@ static int esp32s3_cam_start_capture(struct imgdata_s *data,
+   regval |= LCD_CAM_CAM_START_M;
+   putreg32(regval, LCD_CAM_CAM_CTRL1_REG);
+ 
+-  priv->capturing = true;
+-
+-  esp32s3_gpio_matrix_in(CONFIG_ESP32S3_CAM_VSYNC_PIN,
+-                         CAM_V_SYNC_IDX, false);
+-  up_udelay(10);
+-  esp32s3_gpio_matrix_in(CONFIG_ESP32S3_CAM_VSYNC_PIN,
+-                         CAM_V_SYNC_IDX, true);
++  /* Use the next two real VSYNC edges. Synthesizing a pulse while the
++   * sensor is halfway through a line can expose a partial frame.
++   */
+ 
+-  return OK;
++  putreg32(LCD_CAM_CAM_VSYNC_INT_CLR_M, LCD_CAM_LC_DMA_INT_CLR_REG);
++  priv->capturing = true;
+ }
+ 
+ /****************************************************************************
+@@ -775,8 +851,11 @@ static int esp32s3_cam_start_capture(struct imgdata_s *data,
+ static int esp32s3_cam_stop_capture(struct imgdata_s *data)
+ {
+   struct esp32s3_cam_s *priv = (struct esp32s3_cam_s *)data;
++  irqstate_t flags = spin_lock_irqsave(&priv->lock);
+   uint32_t regval;
+ 
++  priv->streaming = false;
++
+   regval = getreg32(LCD_CAM_CAM_CTRL1_REG);
+   regval &= ~LCD_CAM_CAM_START_M;
+   putreg32(regval, LCD_CAM_CAM_CTRL1_REG);
+@@ -787,10 +866,18 @@ static int esp32s3_cam_stop_capture(struct imgdata_s *data)
+ 
+   priv->capturing = false;
+ 
+-  work_cancel_sync(LPWORK, &priv->frame_work);
++  esp32s3_dma_disable(priv->dma_channel, false);
++  esp32s3_dma_reset_channel(priv->dma_channel, false);
++  spin_unlock_irqrestore(&priv->lock, flags);
++
++  /* Wait outside the spinlock. No new work can be posted after stop. */
+ 
++  work_cancel_sync(LPWORK, &priv->frame_work);
++  flags = spin_lock_irqsave(&priv->lock);
+   priv->cb = NULL;
+   priv->cb_arg = NULL;
++  priv->v4l2_buf = NULL;
++  spin_unlock_irqrestore(&priv->lock, flags);
+ 
+   return OK;
+ }
+diff --git a/arch/xtensa/src/esp32s3/esp32s3_ledc.c b/arch/xtensa/src/esp32s3/esp32s3_ledc.c
+index b604e1e..2d4bf96 100644
+--- a/arch/xtensa/src/esp32s3/esp32s3_ledc.c
++++ b/arch/xtensa/src/esp32s3/esp32s3_ledc.c
+@@ -484,7 +484,7 @@ static void setup_timer(struct esp32s3_ledc_s *priv)
+        reload > 1;
+        reload = (reload >> 1), shift -= 1)
+       {
+-        if (reload * priv->frequency <= pwmclk)
++        if ((uint64_t)reload * priv->frequency <= pwmclk)
+         {
+           break;
+         }
+diff --git a/drivers/video/v4l2_cap.c b/drivers/video/v4l2_cap.c
+index 731b046..6a70942 100644
+--- a/drivers/video/v4l2_cap.c
++++ b/drivers/video/v4l2_cap.c
+@@ -201,7 +201,7 @@ get_capture_type_inf(FAR capture_mng_t *cmng, uint8_t type);
+ static enum capture_state_e
+ estimate_next_capture_state(FAR capture_mng_t *cmng,
+                             enum capture_state_cause_e cause);
+-static void change_capture_state(FAR capture_mng_t *cmng,
++static int change_capture_state(FAR capture_mng_t *cmng,
+                                  enum capture_state_e next_state);
+ static bool is_taking_still_picture(FAR capture_mng_t *cmng);
+ static bool is_bufsize_sufficient(FAR capture_mng_t *cmng, uint32_t bufsize);
+@@ -831,15 +831,38 @@ static int start_capture(FAR struct capture_mng_s *cmng,
+   convert_to_imgsensorfmt(&fmt[CAPTURE_FMT_SUB], &sf[IMGSENSOR_FMT_SUB]);
+   convert_to_imgsensorinterval(interval, &si);
+ 
+-  IMGDATA_SET_BUF(cmng->imgdata,
+-     nr_fmt, df, (FAR uint8_t *)bufaddr, bufsize);
+-  IMGDATA_START_CAPTURE(cmng->imgdata,
+-     nr_fmt, df, &di, complete_capture, cmng);
+-  IMGSENSOR_START_CAPTURE(cmng->imgsensor,
++  /* AI-assisted: let STREAMON report allocation, format and device
++   * failures. set_buf is optional for some imgdata implementations.
++   */
++
++  int ret;
++  if (cmng->imgdata->ops->set_buf)
++    {
++      ret = cmng->imgdata->ops->set_buf(cmng->imgdata,
++            nr_fmt, df, (FAR uint8_t *)bufaddr, bufsize);
++      if (ret < 0)
++        {
++          return ret;
++        }
++    }
++
++  ret = IMGDATA_START_CAPTURE(cmng->imgdata, nr_fmt, df, &di,
++                              complete_capture, cmng);
++  if (ret < 0)
++    {
++      return ret;
++    }
++
++  ret = IMGSENSOR_START_CAPTURE(cmng->imgsensor,
+      type == V4L2_BUF_TYPE_VIDEO_CAPTURE ?
+      IMGSENSOR_STREAM_TYPE_VIDEO : IMGSENSOR_STREAM_TYPE_STILL,
+      nr_fmt, sf, &si);
+-  return OK;
++  if (ret < 0)
++    {
++      IMGDATA_STOP_CAPTURE(cmng->imgdata);
++    }
++
++  return ret;
+ }
+ 
+ static void stop_capture(FAR struct capture_mng_s *cmng,
+@@ -853,7 +876,7 @@ static void stop_capture(FAR struct capture_mng_s *cmng,
+     IMGSENSOR_STREAM_TYPE_VIDEO : IMGSENSOR_STREAM_TYPE_STILL);
+ }
+ 
+-static void change_capture_state(FAR capture_mng_t *cmng,
++static int change_capture_state(FAR capture_mng_t *cmng,
+                                  enum capture_state_e next_state)
+ {
+   enum capture_state_e current_state = cmng->capture_inf.state;
+@@ -866,8 +889,10 @@ static void change_capture_state(FAR capture_mng_t *cmng,
+         video_framebuff_get_vacant_container(&cmng->capture_inf.bufinf);
+       if (container != NULL)
+         {
++          int ret;
+           cmng->capture_inf.seqnum = 0;
+-          start_capture(cmng,
++          container->buf.sequence = cmng->capture_inf.seqnum++;
++          ret = start_capture(cmng,
+                         V4L2_BUF_TYPE_VIDEO_CAPTURE,
+                         cmng->capture_inf.nr_fmt,
+                         cmng->capture_inf.fmt,
+@@ -875,6 +900,10 @@ static void change_capture_state(FAR capture_mng_t *cmng,
+                         &cmng->capture_inf.frame_interval,
+                         container->buf.m.userptr,
+                         container->buf.length);
++          if (ret < 0)
++            {
++              return ret;
++            }
+         }
+       else
+         {
+@@ -888,6 +917,7 @@ static void change_capture_state(FAR capture_mng_t *cmng,
+     }
+ 
+   cmng->capture_inf.state = updated_next_state;
++  return OK;
+ }
+ 
+ static bool is_taking_still_picture(FAR capture_mng_t *cmng)
+@@ -2021,8 +2051,6 @@ static int complete_capture(uint8_t err_code,
+       return -EINVAL;
+     }
+ 
+-  poll_notify(&type_inf->fds, 1, POLLIN);
+-
+   if (err_code == 0)
+     {
+       type_inf->bufinf.vbuf_next->buf.flags = 0;
+@@ -2043,6 +2071,7 @@ static int complete_capture(uint8_t err_code,
+     }
+ 
+   video_framebuff_capture_done(&type_inf->bufinf);
++  poll_notify(&type_inf->fds, 1, POLLIN);
+ 
+   if (is_sem_waited(&type_inf->wait_capture.dqbuf_wait_flg))
+     {
+@@ -2091,11 +2120,17 @@ static int complete_capture(uint8_t err_code,
+           convert_to_imgdatafmt(&c_fmt[CAPTURE_FMT_SUB],
+                                 &df[IMGDATA_FMT_SUB]);
+ 
+-          IMGDATA_SET_BUF(cmng->imgdata,
+-            type_inf->nr_fmt,
+-            df,
+-            (FAR uint8_t *)container->buf.m.userptr,
+-            container->buf.length);
++          if (cmng->imgdata->ops->set_buf &&
++              cmng->imgdata->ops->set_buf(cmng->imgdata,
++                type_inf->nr_fmt, df,
++                (FAR uint8_t *)container->buf.m.userptr,
++                container->buf.length) < 0)
++            {
++              stop_capture(cmng, buf_type);
++              type_inf->state = CAPTURE_STATE_STREAMON;
++              poll_notify(&type_inf->fds, 1, POLLERR);
++            }
++
+           container->buf.sequence = type_inf->seqnum++;
+         }
+     }
+@@ -2309,6 +2344,7 @@ static int capture_qbuf(FAR struct file *filep,
+   FAR capture_type_inf_t *type_inf;
+   FAR vbuf_container_t *container;
+   enum capture_state_e next_capture_state;
++  int ret = OK;
+ 
+   if (cmng == NULL || buf == NULL)
+     {
+@@ -2352,7 +2388,7 @@ static int capture_qbuf(FAR struct file *filep,
+           nxmutex_lock(&cmng->still_inf.lock_state);
+           next_capture_state =
+             estimate_next_capture_state(cmng, CAUSE_CAPTURE_START);
+-          change_capture_state(cmng, next_capture_state);
++          ret = change_capture_state(cmng, next_capture_state);
+           nxmutex_unlock(&cmng->still_inf.lock_state);
+         }
+       else
+@@ -2376,7 +2412,7 @@ static int capture_qbuf(FAR struct file *filep,
+     }
+ 
+   nxmutex_unlock(&type_inf->lock_state);
+-  return OK;
++  return ret;
+ }
+ 
+ static int capture_dqbuf(FAR struct file *filep,
+@@ -2778,7 +2814,7 @@ static int capture_streamon(FAR struct file *filep,
+     {
+       next_capture_state =
+         estimate_next_capture_state(cmng, CAUSE_CAPTURE_START);
+-      change_capture_state(cmng, next_capture_state);
++      ret = change_capture_state(cmng, next_capture_state);
+     }
+ 
+   nxmutex_unlock(&type_inf->lock_state);
+@@ -3631,6 +3667,10 @@ static int capture_open(FAR struct file *filep)
+             {
+               initialize_resources(cmng);
+             }
++          else
++            {
++              IMGSENSOR_UNINIT(cmng->imgsensor);
++            }
+         }
+       else
+         {
+@@ -3638,7 +3678,14 @@ static int capture_open(FAR struct file *filep)
+         }
+     }
+ 
+-  /* In second or later execution, ret is initial value(=OK) */
++#ifdef CONFIG_ESP32S3_CAM_XCLK_LEDC
++  else
++    {
++      /* The EYE backend has one DMA stream and one shared USERPTR queue. */
++
++      ret = -EBUSY;
++    }
++#endif
+ 
+   if (ret == OK)
+     {

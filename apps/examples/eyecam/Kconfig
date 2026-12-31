@@ -1,0 +1,21 @@
+config EXAMPLES_EYECAM
+	bool "ESP32-S3-EYE OV2640 preview and snapshot"
+	depends on ESP32S3_CAM && VIDEO_STREAM && LCD_DEV && !EXAMPLES_CAMERA
+	default n
+
+if EXAMPLES_EYECAM
+
+
+config EXAMPLES_EYECAM_PROGNAME
+	string "Program name"
+	default "camera"
+
+config EXAMPLES_EYECAM_PRIORITY
+	int "eyecam task priority"
+	default 100
+
+config EXAMPLES_EYECAM_STACKSIZE
+	int "eyecam stack size"
+	default 8192
+
+endif # EXAMPLES_EYECAM

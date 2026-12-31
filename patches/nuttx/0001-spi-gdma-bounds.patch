@@ -1,0 +1,229 @@
+diff --git a/arch/xtensa/src/esp32s3/esp32s3_dma.c b/arch/xtensa/src/esp32s3/esp32s3_dma.c
+index e0a2439..5b28bc1 100644
+--- a/arch/xtensa/src/esp32s3/esp32s3_dma.c
++++ b/arch/xtensa/src/esp32s3/esp32s3_dma.c
+@@ -237,14 +237,13 @@ void esp32s3_dma_release(int chan)
+ uint32_t esp32s3_dma_setup(struct esp32s3_dmadesc_s *dmadesc, uint32_t num,
+                            uint8_t *pbuf, uint32_t len, bool tx, int chan)
+ {
+-  int i;
+-  uint32_t regval;
++  uint32_t i;
+   uint32_t bytes = len;
+   uint8_t *pdata = pbuf;
+   uint32_t data_len;
+   uint32_t buf_len;
+   int alignment = 4;
+-  int dma_size = ESP32S3_DMA_BUFFER_MAX_SIZE;
++  uint32_t dma_size = ESP32S3_DMA_BUFFER_MAX_SIZE;
+   bool buffer_in_psram = esp32s3_ptr_extram(pdata);
+   int block_size_index = 0;
+   uint32_t addr = GDMA_CH_REG_ADDR(DMA_IN_CONF0_CH0_REG, chan);
+@@ -256,7 +255,18 @@ uint32_t esp32s3_dma_setup(struct esp32s3_dmadesc_s *dmadesc, uint32_t num,
+   DEBUGASSERT(len > 0);
+   DEBUGASSERT(chan >= 0 && chan  < ESP32S3_DMA_CHAN_MAX);
+ 
+-  if (!tx && buffer_in_psram)
++  if (num == 0 || len == 0)
++    {
++      return 0;
++    }
++
++  if (tx && buffer_in_psram)
++    {
++      /* Preserve cache-line alignment across descriptors. */
++
++      dma_size = 4096 - 64;
++    }
++  else if (!tx && buffer_in_psram)
+     {
+       addr = GDMA_CH_REG_ADDR(DMA_IN_CONF1_CH0_REG, chan);
+       block_size_index = REG_GET_FIELD(addr, DMA_IN_EXT_MEM_BK_SIZE_CH0);
+@@ -321,6 +331,15 @@ uint32_t esp32s3_dma_setup(struct esp32s3_dmadesc_s *dmadesc, uint32_t num,
+       pdata += data_len;
+     }
+ 
++  /* AI-assisted: a short descriptor array ends at num - 1.
++   * Never write EOF or next through dmadesc[num].
++   */
++
++  if (i == num)
++    {
++      i--;
++    }
++
+   /* suc_eof (defined by ESP32S3_DMA_CTRL_EOF) is set by software
+    * only in transmit descriptor.
+    */
+diff --git a/arch/xtensa/src/esp32s3/esp32s3_spi.c b/arch/xtensa/src/esp32s3/esp32s3_spi.c
+index 4bdb6da..d0ba387 100644
+--- a/arch/xtensa/src/esp32s3/esp32s3_spi.c
++++ b/arch/xtensa/src/esp32s3/esp32s3_spi.c
+@@ -50,6 +50,7 @@
+ 
+ #ifdef CONFIG_ESP32S3_SPI_DMA
+ #include "esp32s3_dma.h"
++#include "esp32s3/rom/cache.h"
+ #include "hardware/esp32s3_dma.h"
+ #endif
+ 
+@@ -161,6 +162,7 @@ struct esp32s3_spi_priv_s
+   int refs;             /* Reference count */
+   mutex_t lock;         /* Held while chip is selected for mutual exclusion */
+ #ifdef CONFIG_ESP32S3_SPI_DMA
++  int last_error;       /* Most recent block status under SPI_LOCK */
+   sem_t sem_isr;        /* Interrupt wait semaphore */
+   int cpu;              /* CPU ID */
+   int cpuint;           /* SPI interrupt ID */
+@@ -895,9 +897,30 @@ static void esp32s3_spi_dma_exchange(struct esp32s3_spi_priv_s *priv,
+       tp = rp;
+     }
+ 
++  /* AI-assisted: PSRAM is cached on S3. Write dirty pixels back before
++   * handing the block to GDMA, including the first and last cache line.
++   */
++
++  if (txbuffer != NULL && esp32s3_ptr_extram(tp))
++    {
++      uintptr_t start = (uintptr_t)tp & ~(uintptr_t)63;
++      uintptr_t end = ((uintptr_t)tp + total + 63) & ~(uintptr_t)63;
++      if (Cache_WriteBack_Addr(start, end - start) != 0)
++        {
++          priv->last_error = -EIO;
++          return;
++        }
++    }
++
+   esp32s3_spi_set_regbits(SPI_DMA_INT_CLR_REG(priv->config->id),
+                           SPI_TRANS_DONE_INT_CLR_M);
+ 
++  /* Discard any completion left by an aborted transaction. */
++
++  while (nxsem_trywait(&priv->sem_isr) == OK)
++    {
++    }
++
+   esp32s3_spi_set_regbits(SPI_DMA_INT_ENA_REG(priv->config->id),
+                           SPI_TRANS_DONE_INT_ENA_M);
+ 
+@@ -916,8 +939,15 @@ static void esp32s3_spi_dma_exchange(struct esp32s3_spi_priv_s *priv,
+       esp32s3_spi_set_regbits(SPI_DMA_CONF_REG(priv->config->id),
+                               SPI_DMA_TX_ENA_M);
+ 
++      /* SPI_MS_DATA_BITLEN is an 18-bit count minus one. Bound both
++       * directions by the smaller descriptor capacity (64-byte PSRAM
++       * RX alignment) and by the length register.
++       */
++
++      uint32_t chunk = MIN(bytes, (SPI_MS_DATA_BITLEN_V + 1) / 8);
++      chunk = MIN(chunk, SPI_DMA_DESC_NUM * (4096 - 64));
+       n = esp32s3_dma_setup(priv->dma_txdesc, SPI_DMA_DESC_NUM,
+-                            tp, bytes, true, priv->dma_channel);
++                            tp, chunk, true, priv->dma_channel);
+       esp32s3_dma_load(priv->dma_txdesc, channel, true);
+       esp32s3_dma_enable(channel, true);
+ 
+@@ -943,7 +973,7 @@ static void esp32s3_spi_dma_exchange(struct esp32s3_spi_priv_s *priv,
+                                   SPI_DMA_RX_ENA_M);
+ 
+           esp32s3_dma_setup(priv->dma_rxdesc, SPI_DMA_DESC_NUM,
+-                            rp, bytes, false, priv->dma_channel);
++                            rp, n, false, priv->dma_channel);
+           esp32s3_dma_load(priv->dma_rxdesc, channel, false);
+           esp32s3_dma_enable(channel, false);
+ 
+@@ -970,7 +1000,26 @@ static void esp32s3_spi_dma_exchange(struct esp32s3_spi_priv_s *priv,
+ 
+       esp32s3_spi_set_regbits(SPI_CMD_REG(priv->config->id), SPI_USR_M);
+ 
+-      esp32s3_spi_sem_waitdone(priv);
++      priv->last_error = esp32s3_spi_sem_waitdone(priv);
++      if (priv->last_error < 0)
++        {
++          /* Never release a live DMA reader back to the buffer owner. */
++
++          esp32s3_spi_clr_regbits(SPI_DMA_INT_ENA_REG(priv->config->id),
++                                  SPI_TRANS_DONE_INT_ENA_M);
++          esp32s3_dma_disable(channel, true);
++          esp32s3_dma_reset_channel(channel, true);
++          if (rxbuffer)
++            {
++              esp32s3_dma_disable(channel, false);
++              esp32s3_dma_reset_channel(channel, false);
++            }
++
++          esp32s3_spi_set_regbits(SPI_DMA_INT_CLR_REG(priv->config->id),
++                                  SPI_TRANS_DONE_INT_CLR_M);
++          spierr("SPI DMA completion timeout\n");
++          break;
++        }
+ 
+       bytes -= n;
+     }
+@@ -1119,7 +1168,8 @@ static void esp32s3_spi_poll_exchange(struct esp32s3_spi_priv_s *priv,
+ 
+           if (tp != NULL)
+             {
+-              memcpy(&w_wd, tp, sizeof(uintptr_t));
++              size_t take = MIN(sizeof(w_wd), transfer_size - i);
++              memcpy(&w_wd, tp, take);
+ 
+               if (priv->nbits > 8)
+                 {
+@@ -1127,7 +1177,7 @@ static void esp32s3_spi_poll_exchange(struct esp32s3_spi_priv_s *priv,
+                          ((w_wd & 0xff00ff00) >> 8);
+                 }
+ 
+-              tp += sizeof(uintptr_t);
++              tp += take;
+             }
+ 
+           putreg32(w_wd, data_buf_reg);
+@@ -1193,9 +1243,10 @@ static void esp32s3_spi_poll_exchange(struct esp32s3_spi_priv_s *priv,
+               spiinfo("recv=0x%" PRIx32 " data_reg=0x%" PRIxPTR "\n",
+                       r_wd, data_buf_reg);
+ 
+-              memcpy(rp, &r_wd, sizeof(uintptr_t));
++              size_t take = MIN(sizeof(r_wd), transfer_size - i);
++              memcpy(rp, &r_wd, take);
+ 
+-              rp += sizeof(uintptr_t);
++              rp += take;
+ 
+               /* Update data_buf_reg to point to the next data buffer
+                * register.
+@@ -1240,7 +1291,17 @@ static void esp32s3_spi_exchange(struct spi_dev_s *dev,
+ #ifdef CONFIG_ESP32S3_SPI_DMA
+   size_t thld = CONFIG_ESP32S3_SPI_DMATHRESHOLD;
+ 
+-  if ((nwords * priv->nbits) / 8 > thld)
++  priv->last_error = OK;
++  /* Never invalidate a shared cache line or round RX beyond the
++   * caller's buffer. Small or unaligned EYE regions use polling.
++   */
++
++  size_t bytes = (nwords * priv->nbits) / 8;
++  bool tx_ok = !txbuffer || !esp32s3_ptr_extram((void *)txbuffer) ||
++               (((uintptr_t)txbuffer | bytes) & 63) == 0;
++  bool rx_ok = !rxbuffer || (!esp32s3_ptr_extram(rxbuffer) &&
++               (((uintptr_t)rxbuffer | bytes) & 3) == 0);
++  if (bytes > thld && tx_ok && rx_ok)
+     {
+       esp32s3_spi_dma_exchange(priv, txbuffer, rxbuffer, nwords);
+     }
+@@ -1636,6 +1697,15 @@ static int esp32s3_spi_interrupt(int irq, void *context, void *arg)
+ }
+ #endif
+ 
++#if defined(CONFIG_ESP32S3_EYE_LCD) && defined(CONFIG_ESP32S3_SPI_DMA)
++/* SPI_SNDBLOCK has no return value. Query before releasing SPI_LOCK. */
++
++int esp32s3_eye_spi_result(struct spi_dev_s *dev)
++{
++  return ((struct esp32s3_spi_priv_s *)dev)->last_error;
++}
++#endif
++
+ /****************************************************************************
+  * Name: esp32s3_spibus_initialize
+  *

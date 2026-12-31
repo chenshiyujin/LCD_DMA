@@ -8,7 +8,7 @@
 输入是串口抓下来的 lcdbench 原始输出，本工具只做识别与排版，不改动任何数值。
 识别不到的字段会显式标成“未采集”，不会补默认值。
 
-AI-assisted: 初版由 AI 生成，已人工核对解析规则与输出格式
+AI-assisted: 对齐日志格式与比较判据。
 """
 
 import argparse
@@ -34,12 +34,24 @@ PAT_SOAK = {
     "折算带宽": re.compile(r"折算带宽\s*:\s*(\d+(?:\.\d+)?)"),
 }
 
+PAT_THROUGHPUT = {
+    "模式": r"模式\s+(sync|async)",
+    "成功": r"吞吐结果[：:]\s*成功\s*(\d+)",
+    "失败": r"吞吐结果[：:].*?失败\s*(\d+)",
+    "帧率 (fps)": r"实际帧率\s*([\d.]+)\s*fps",
+    "带宽 (MB/s)": r"实际帧率.*?带宽\s*([\d.]+)\s*MB/s",
+    "平均填充 (us)": r"平均填充\s*([\d.]+)\s*us",
+    "平均提交 (us)": r"平均提交\s*([\d.]+)\s*us",
+    "最大提交 (us)": r"最大提交\s*(\d+)\s*us",
+}
+
 PAT_HEADER = re.compile(r"分辨率\s+(\d+)x(\d+)\s+色深\s+(\d+)\s*bpp\s+一帧\s+(\d+)\s*字节")
 
 
 def parse_log(path):
     rows = {}
     soak = {}
+    throughput = {}
     header = None
 
     with open(path, encoding="utf-8", errors="replace") as f:
@@ -65,7 +77,11 @@ def parse_log(path):
                 m = pat.search(line)
                 if m:
                     soak[key] = m.group(1)
-    return header, rows, soak
+            for key, pat in PAT_THROUGHPUT.items():
+                m = re.search(pat, line)
+                if m:
+                    throughput[key] = m.group(1)
+    return header, rows, soak, throughput
 
 
 def delta(before, after, higher_is_better):
@@ -75,7 +91,7 @@ def delta(before, after, higher_is_better):
     pct = (after - before) * 100.0 / before
     better = pct > 0 if higher_is_better else pct < 0
     arrow = "↓" if pct < 0 else ("↑" if pct > 0 else "→")
-    verdict = "改善" if better else ("变差" if abs(pct) > 0.5 else "持平")
+    verdict = "持平" if abs(pct) <= 0.5 else ("改善" if better else "变差")
     return "%+.1f%% %s" % (pct, arrow), verdict
 
 
@@ -84,8 +100,8 @@ def main():
     ap.add_argument("before", help="改造前日志")
     ap.add_argument("after", help="改造后日志")
     ap.add_argument("--out", help="输出 Markdown 文件（不填则打印）")
-    ap.add_argument("--label-before", default="改造前（DMA 关闭）")
-    ap.add_argument("--label-after", default="改造后（DMA 开启）")
+    ap.add_argument("--label-before", default="改造前")
+    ap.add_argument("--label-after", default="改造后")
     args = ap.parse_args()
 
     for p in (args.before, args.after):
@@ -93,24 +109,20 @@ def main():
             print("找不到日志：%s" % p, file=sys.stderr)
             return 2
 
-    hb, rb, sb = parse_log(args.before)
-    ha, ra, sa = parse_log(args.after)
+    hb, rb, sb, tb = parse_log(args.before)
+    ha, ra, sa, ta = parse_log(args.after)
 
-    lines = []
-    lines.append("## 改造前后对比表")
-    lines.append("")
-    lines.append("| 项 | %s | %s |" % (args.label_before, args.label_after))
-    lines.append("|---|---|---|")
-    for tag, h in (("分辨率", hb), ("分辨率（改造后）", ha)):
-        if h:
-            lines.append("| %s | %sx%s / %s bpp / %s 字节 | |"
-                         % (tag, h["xres"], h["yres"], h["bpp"], h["frame_bytes"]))
-            break
-    lines.append("")
+    if not hb or not ha or hb != ha:
+        print("缺少设备信息或两份日志的分辨率、色深、帧长不一致。", file=sys.stderr)
+        return 2
+    if not ((rb.keys() & ra.keys()) or (sb.keys() & sa.keys())
+            or ("帧率 (fps)" in tb and "帧率 (fps)" in ta)):
+        print("没有可比的常规、压测或吞吐结果。请使用相同模式的完整日志。", file=sys.stderr)
+        return 2
 
-    if not rb or not ra:
-        lines.append("> 警告：至少一侧没有解析到图案数据，请确认日志完整。")
-    else:
+    lines = ["## 改造前后对比表", "",
+             "两次均为 {xres}×{yres}，{bpp} bpp，每帧 {frame_bytes} 字节。".format(**hb), ""]
+    if rb and ra:
         names = [n for n in rb if n in ra]
         lines.append("### 常规模式（每类图案各报平均/中位/P95）")
         lines.append("")
@@ -119,6 +131,7 @@ def main():
         lines.append("|---|---|---|---|---|---|")
         for n in names:
             for key, label, hib in (("avg", "平均耗时(us)", False),
+                                    ("p50", "中位耗时(us)", False),
                                     ("p95", "P95(us)", False),
                                     ("mbps", "带宽(MB/s)", True)):
                 b = rb[n].get(key)
@@ -139,12 +152,20 @@ def main():
                          % (key, sb.get(key, "未采集"), sa.get(key, "未采集")))
         lines.append("")
 
+    if tb or ta:
+        lines += ["### 吞吐模式", "",
+                  "| 指标 | %s | %s |" % (args.label_before, args.label_after),
+                  "|---|---|---|"]
+        for key in PAT_THROUGHPUT:
+            lines.append("| %s | %s | %s |" %
+                         (key, tb.get(key, "未采集"), ta.get(key, "未采集")))
+        lines += ["", "帧率包括等待最后一帧完成的时间。异步提交耗时只覆盖拷贝、等待空槽和入队。", ""]
     lines.append("### 条件与证据")
     lines.append("")
     lines.append("- 同一块板、同一分辨率、同一图案、同样的次数与压测秒数")
-    lines.append("- 改造前后各自固件版本与提交号：______ / ______")
-    lines.append("- 截图或照片：颜色三类、棋盘格、方向标记各一张")
-    lines.append("- 日志原文：`%s`、`%s`" % (os.path.basename(args.before),
+    lines.append("- 请记录两次使用的固件版本与提交号")
+    lines.append("- 请留存三原色、棋盘格和方向标记的照片")
+    lines.append("- 日志文件为 `%s`、`%s`" % (os.path.basename(args.before),
                                              os.path.basename(args.after)))
     text = "\n".join(lines) + "\n"
 

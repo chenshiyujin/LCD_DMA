@@ -1,0 +1,3 @@
+ifneq ($(CONFIG_EXAMPLES_LOADGEN),)
+CONFIGURED_APPS += $(APPDIR)/examples/loadgen
+endif

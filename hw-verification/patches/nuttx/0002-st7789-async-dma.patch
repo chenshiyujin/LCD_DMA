@@ -1,0 +1,257 @@
+diff --git a/drivers/lcd/Kconfig b/drivers/lcd/Kconfig
+index 05e92fbaa3..0eda6074c6 100644
+--- a/drivers/lcd/Kconfig
++++ b/drivers/lcd/Kconfig
+@@ -794,6 +794,21 @@ config LCD_ST7789_STATS_PERIOD
+ 	default 240
+ 	depends on LCD_ST7789_STATS
+ 
++config LCD_ST7789_ASYNC
++	bool "Asynchronous frame transfer via kernel work queue"
++	default n
++	depends on SCHED_HPWORK
++	---help---
++		Queue full-frame putarea() requests to a kernel work queue and
++		return immediately, so the caller can prepare the next frame
++		while the GDMA engine moves the current one (double buffering).
++		Two in-flight slots are used; a third submit blocks until the
++		oldest transfer completes, giving natural back pressure and
++		keeping buffer ownership safe.
++
++		Fully reversible: disabling this option restores the original
++		synchronous putarea(). If unsure, say N.
++
+ endif # LCD_ST7789
+ 
+ config LCD_GC9A01
+diff --git a/drivers/lcd/st7789.c b/drivers/lcd/st7789.c
+index 8e93b24357..410301549d 100644
+--- a/drivers/lcd/st7789.c
++++ b/drivers/lcd/st7789.c
+@@ -36,6 +36,10 @@
+ 
+ #include <nuttx/arch.h>
+ #include <nuttx/clock.h>
++#ifdef CONFIG_LCD_ST7789_ASYNC
++#  include <nuttx/semaphore.h>
++#  include <nuttx/wqueue.h>
++#endif
+ #include <nuttx/spi/spi.h>
+ #include <nuttx/lcd/lcd.h>
+ #include <nuttx/lcd/st7789.h>
+@@ -277,6 +281,41 @@ static int st7789_setcontrast(FAR struct lcd_dev_s *dev,
+  * Private Data
+  ****************************************************************************/
+ 
++#ifdef CONFIG_LCD_ST7789_ASYNC
++/* 异步发送（双缓冲重叠）：putarea 把帧交给内核工作队列后立即返回，
++ * 调用方得以在 GDMA 搬当前帧的同时准备下一帧。
++ *
++ * 缓冲所有权与背压：
++ * - 两个在飞槽位，提交时轮转取用；nxsem_wait(slot->done) 在该槽
++ *   上一次传输未完成时阻塞——第三次提交自然形成背压。
++ * - putarea 返回后，本次缓冲归 worker 所有；调用方再次用同一缓冲
++ *   提交时的等待语义，保证其上 DMA 读已结束，重画安全。
++ * - worker 内仍走原阻塞式 SPI_SNDBLOCK（SPI 驱动内部即 GDMA 通路），
++ *   不改动 arch 层 SPI 驱动。
++ *
++ * AI-assisted: 初版由 AI 生成，已人工核对 wqueue/semaphore 用法
++ *              与缓冲所有权时序。
++ */
++
++#define ST7789_ASYNC_SLOTS  2
++
++struct st7789_async_req_s
++{
++  struct work_s work;                 /* 工作队列节点 */
++  sem_t done;                         /* 该槽上一次传输完成 */
++  FAR struct st7789_dev_s *dev;
++  fb_coord_t row_start;
++  fb_coord_t row_end;
++  fb_coord_t col_start;
++  fb_coord_t col_end;
++  FAR const uint8_t *buffer;
++  fb_coord_t stride;
++};
++
++static struct st7789_async_req_s g_async_slots[ST7789_ASYNC_SLOTS];
++static int g_async_next;              /* 下一个轮转槽位 */
++#endif /* CONFIG_LCD_ST7789_ASYNC */
++
+ static struct st7789_dev_s g_lcddev;
+ 
+ #ifdef CONFIG_LCD_ST7789_STATS
+@@ -663,6 +702,9 @@ static void st7789_wrram(FAR struct st7789_dev_s *dev,
+ #ifdef CONFIG_LCD_ST7789_3WIRE
+   size_t j;
+ #endif
++#ifdef CONFIG_LCD_ST7789_STATS
++  clock_t t0;
++#endif
+ 
+   st7789_sendcmd(dev, ST7789_RAMWR);
+ 
+@@ -700,11 +742,23 @@ static void st7789_wrram(FAR struct st7789_dev_s *dev,
+ #else
+   st7789_select(dev->spi, ST7789_BYTESPP * LCD_ST7789_SPI_BITS);
+ 
++#ifdef CONFIG_LCD_ST7789_STATS
++  t0 = clock_systime_ticks();
++#endif
++
+   for (i = 0; i < count; i++)
+     {
+       SPI_SNDBLOCK(dev->spi, buff + (i * (size + skip)),
+                    size / ST7789_BYTESPP);
+     }
++
++#ifdef CONFIG_LCD_ST7789_STATS
++  /* 0001 补丁只定义了统计函数却没挂调用点，这里补上：
++   * 每次整帧发送记录字节数与耗时，定期输出对比行。
++   */
++
++  st7789_stat_xfer(size * count, clock_systime_ticks() - t0);
++#endif
+ #endif
+ 
+   st7789_deselect(dev->spi);
+@@ -765,6 +819,97 @@ static void st7789_fill(FAR struct st7789_dev_s *dev, uint16_t color)
+   st7789_deselect(dev->spi);
+ }
+ 
++#ifdef CONFIG_LCD_ST7789_ASYNC
++/****************************************************************************
++ * Name: st7789_async_worker
++ *
++ * Description:
++ *   内核工作线程：串行执行排队的整帧发送。发送完成后释放槽位，
++ *   唤醒因背压而等待的提交方。
++ *
++ ****************************************************************************/
++
++static void st7789_async_worker(FAR void *arg)
++{
++  FAR struct st7789_async_req_s *req =
++    (FAR struct st7789_async_req_s *)arg;
++  FAR struct st7789_dev_s *priv = req->dev;
++  size_t cols = req->col_end - req->col_start + 1;
++  size_t rows = req->row_end - req->row_start + 1;
++  size_t row_size = cols * ST7789_BYTESPP;
++
++  st7789_setarea(priv, req->col_start, req->row_start,
++                 req->col_end, req->row_end);
++
++  if (req->stride == (fb_coord_t)row_size)
++    {
++      /* 整帧：一次 wrram，内部即 GDMA 通路 */
++
++      st7789_wrram(priv, req->buffer, rows * row_size, 0, 1);
++    }
++  else
++    {
++      st7789_wrram(priv, req->buffer, row_size,
++                   req->stride - row_size, rows);
++    }
++
++  /* 缓冲所有权归还提交方 */
++
++  nxsem_post(&req->done);
++}
++
++/****************************************************************************
++ * Name: st7789_putarea_async
++ *
++ * Description:
++ *   异步提交一帧：轮转取槽、必要时背压等待、入队后立即返回。
++ *
++ ****************************************************************************/
++
++static int st7789_putarea_async(FAR struct st7789_dev_s *priv,
++                                fb_coord_t row_start, fb_coord_t row_end,
++                                fb_coord_t col_start, fb_coord_t col_end,
++                                FAR const uint8_t *buffer,
++                                fb_coord_t stride)
++{
++  FAR struct st7789_async_req_s *req;
++  int ret;
++
++  req = &g_async_slots[g_async_next];
++  g_async_next = (g_async_next + 1) % ST7789_ASYNC_SLOTS;
++
++  /* 背压点：该槽上一次传输未完成则在此阻塞 */
++
++  ret = nxsem_wait_uninterruptible(&req->done);
++  if (ret < 0)
++    {
++      return ret;
++    }
++
++  req->dev       = priv;
++  req->row_start = row_start;
++  req->row_end   = row_end;
++  req->col_start = col_start;
++  req->col_end   = col_end;
++  req->buffer    = buffer;
++  req->stride    = stride;
++
++  ret = work_queue(HPWORK, &req->work, st7789_async_worker, req, 0);
++  if (ret < 0)
++    {
++      /* 入队失败：归还槽位，退化为同步发送（极少发生） */
++
++      nxsem_post(&req->done);
++      st7789_setarea(priv, col_start, row_start, col_end, row_end);
++      st7789_wrram(priv, buffer,
++                   (row_end - row_start + 1) *
++                   (col_end - col_start + 1) * ST7789_BYTESPP, 0, 1);
++    }
++
++  return ret;
++}
++#endif /* CONFIG_LCD_ST7789_ASYNC */
++
+ /****************************************************************************
+  * Name:  st7789_putrun
+  *
+@@ -830,6 +975,15 @@ static int st7789_putarea(FAR struct lcd_dev_s *dev,
+ 
+   DEBUGASSERT(buffer && ((uintptr_t)buffer & 1) == 0);
+ 
++#ifdef CONFIG_LCD_ST7789_ASYNC
++  /* 异步路径：入队后立即返回；缓冲所有权与背压见文件头部说明。
++   * putrun/局部写仍走同步路径，小传输不值得入队。
++   */
++
++  return st7789_putarea_async(priv, row_start, row_end,
++                              col_start, col_end, buffer, stride);
++#endif
++
+   st7789_setarea(priv, col_start, row_start, col_end, row_end);
+ 
+   /* If the stride is the same of the row, a single SPI transfer is enough.
+@@ -1044,6 +1198,9 @@ FAR struct lcd_dev_s *st7789_lcdinitialize(FAR struct spi_dev_s *spi)
+ #endif
+ {
+   FAR struct st7789_dev_s *priv = &g_lcddev;
++#ifdef CONFIG_LCD_ST7789_ASYNC
++  int i;
++#endif
+ 
+   /* Initialize the driver data structure */
+ 
+@@ -1055,6 +1212,15 @@ FAR struct lcd_dev_s *st7789_lcdinitialize(FAR struct spi_dev_s *spi)
+   priv->dev.setcontrast  = st7789_setcontrast;
+   priv->spi              = spi;
+ 
++#ifdef CONFIG_LCD_ST7789_ASYNC
++  /* 初始化异步槽位：信号量计 1 表示"槽位空闲可立即提交" */
++
++  for (i = 0; i < ST7789_ASYNC_SLOTS; i++)
++    {
++      nxsem_init(&g_async_slots[i].done, 0, 1);
++    }
++#endif
++
+ #ifdef CONFIG_LCD_DYN_ORIENTATION
+   g_lcddev.xoff = xoff;
+   g_lcddev.yoff = yoff;

@@ -1,0 +1,12 @@
+=== lcdbench -r -1 ===
+rc=0 no ASan error
+=== lcdbench -r 100000 ===
+rc=124 no ASan error
+=== lcdbench -s -1 ===
+rc=0 no ASan error
+=== lcdbench -t -1 ===
+rc=0 no ASan error
+=== lcdbench -p 999 -r 2 ===
+rc=0 no ASan error
+=== lcdbench -a 7 -r 2 ===
+rc=0 no ASan error

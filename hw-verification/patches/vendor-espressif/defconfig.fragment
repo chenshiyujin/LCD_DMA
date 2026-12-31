@@ -1,0 +1,27 @@
+# 注意：手工追加片段时，请同时把原 defconfig 里的 CONFIG_RR_INTERVAL=200 改为 CONFIG_RR_INTERVAL=1
+
+# SPI DMA(GDMA) 开启；BUF_SIZE=12288 -> 4 个描述符，配合 TX 4092B 对齐补丁后单块 16368B（8 块/帧）
+CONFIG_ESP32S3_SPI_DMA=y
+CONFIG_ESP32S3_SPI_DMA_BUFSIZE=12288
+CONFIG_ESP32S3_SPI_DMATHRESHOLD=64
+
+# ST7789 像素小端模式（匹配 GDMA 原始小端内存字节序，解决 DMA 颜色发紫/偏色）
+CONFIG_LCD_ST7789_DATA_ENDIAN_LITTLE=y
+
+# ST7789 传输统计（配合 st7789_async_fix.patch 中的 syslog 输出可见 xfer 行）
+CONFIG_LCD_ST7789_STATS=y
+CONFIG_LCD_ST7789_STATS_PERIOD=240
+
+# 异步双槽位发送（双缓冲重叠）
+CONFIG_LCD_ST7789_ASYNC=y
+
+# CPU 占用测量（ps 显示 CPU%）：注意 vendor 0002 补丁写的 CONFIG_SCHED_CPULOAD=y 是无效符号！
+# CONFIG_SCHED_CPULOAD_NONE is not set
+CONFIG_SCHED_CPULOAD_SYSCLK=y
+
+# 测量与负载工具
+CONFIG_EXAMPLES_LCDBENCH=y
+CONFIG_EXAMPLES_LOADGEN=y
+
+# 同优先级 RR 时间片：默认 200 tick * 10ms/tick = 2000ms（2秒），高并发下延迟抖动极大；
+# 改为 1 tick（10ms）后 CPU/BW 竞争下显示吞吐实测从 ~3.3 fps 提升到 ~14.3/14.5 fps。

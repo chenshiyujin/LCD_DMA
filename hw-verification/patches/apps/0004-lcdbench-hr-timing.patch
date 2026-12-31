@@ -1,0 +1,69 @@
+--- a/examples/lcdbench/lcdbench_main.c
++++ b/examples/lcdbench/lcdbench_main.c
+@@ -53,12 +53,35 @@
+ #define C_WHITE  0xFFFF
+ #define C_BLACK  0x0000
+ 
++/* AI-assisted: 使用 CCOUNT 微秒级计时替代 10ms tick 时钟，经实板验证 */
++extern uint32_t ets_get_cpu_frequency(void);
++
++static inline uint32_t ccount_read(void)
++{
++  uint32_t v;
++  __asm__ volatile ("rsr %0, ccount" : "=r"(v));
++  return v;
++}
++
+ static long us_now(void)
+ {
+-  struct timespec ts;
+-
+-  clock_gettime(CLOCK_MONOTONIC, &ts);
+-  return (long)ts.tv_sec * 1000000L + ts.tv_nsec / 1000L;
++  static uint32_t last_cyc;
++  static uint64_t us_total;
++  static uint32_t mhz;
++  uint32_t now_cyc;
++
++  if (mhz == 0)
++    {
++      mhz = ets_get_cpu_frequency();
++      if (mhz == 0) mhz = 240;
++      last_cyc = ccount_read();
++      return 0;
++    }
++
++  now_cyc = ccount_read();
++  us_total += (uint64_t)(now_cyc - last_cyc) / mhz;
++  last_cyc = now_cyc;
++  return (long)us_total;
+ }
+ 
+ static void fill_color(uint16_t *buf, size_t npix, uint16_t color)
+@@ -125,7 +148,7 @@
+   long sum = 0;
+   long p50;
+   long p95;
+-  long avg;
++  double avg;
+   int i;
+ 
+   if (n <= 0)
+@@ -141,7 +164,7 @@
+       sum += s[i];
+     }
+ 
+-  avg = sum / n;
++  avg = (double)sum / (double)n;
+   p50 = s[n / 2];
+   p95 = s[(n * 95) / 100 >= n ? n - 1 : (n * 95) / 100];
+ 
+@@ -238,7 +261,7 @@
+   printf("    平均帧耗时: %.1f us\n", (double)(now - start) / (double)frames);
+   printf("    最长间隔  : %ld us\n", maxgap);
+   printf("    折算带宽  : %.2f MB/s\n",
+-         (double)frame_bytes * 1000000.0 * (double)frames /
++         (double)frame_bytes * (double)frames /
+          (double)(now - start));
+   printf("    判据：失败次数应为 0；最长间隔不应出现数量级跳变（超过平均值 10 倍即异常）\n");
+ }

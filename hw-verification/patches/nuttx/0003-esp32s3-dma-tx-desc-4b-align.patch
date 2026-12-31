@@ -1,0 +1,26 @@
+--- a/arch/xtensa/src/esp32s3/esp32s3_dma.c
++++ b/arch/xtensa/src/esp32s3/esp32s3_dma.c
+@@ -278,8 +278,21 @@
+ 
+       dma_size = 0x1000 - alignment;
+     }
+-  else if(!tx && burst_en)
+-    {
++  else if (!tx && burst_en)
++    {
++      dma_size = ESP32S3_DMA_BUFLEN_MAX_4B_ALIGNED;
++    }
++  else if (tx)
++    {
++      /* AI-assisted: TX 描述符 4092B 四字节对齐修正，经实板烧录与画面/压测校验
++       *
++       * GDMA reads/writes memory in 32-bit words; non-multiple-of-4 TX
++       * descriptor lengths (4095 B default) misalign subsequent pbuf and
++       * shift byte lanes on burst transfers (corrupts RGB565 pixels).
++       * Cap TX descriptors to 4092 B so every full descriptor and chunk
++       * boundary is 4-byte aligned.
++       */
++
+       dma_size = ESP32S3_DMA_BUFLEN_MAX_4B_ALIGNED;
+     }
+ 

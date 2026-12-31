@@ -1,0 +1,12 @@
+{
+  "started_at": "2026-12-24 17:46:59",
+  "completed": true,
+  "boot_prompt": true,
+  "wall_s": 1801.62,
+  "duration_s_reported": 1800.0,
+  "frames": 76576,
+  "failures": 0,
+  "avg_frame_us": 23506.1,
+  "max_interval_us": 26103,
+  "bandwidth_mbs": 4.9
+}

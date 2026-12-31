@@ -1,0 +1,322 @@
+diff --git a/examples/loadgen/CMakeLists.txt b/examples/loadgen/CMakeLists.txt
+new file mode 100644
+index 0000000..c439bc7
+--- /dev/null
++++ b/examples/loadgen/CMakeLists.txt
+@@ -0,0 +1,13 @@
++if(CONFIG_EXAMPLES_LOADGEN)
++  nuttx_add_application(
++    NAME
++    ${CONFIG_EXAMPLES_LOADGEN_PROGNAME}
++    PRIORITY
++    ${CONFIG_EXAMPLES_LOADGEN_PRIORITY}
++    STACKSIZE
++    ${CONFIG_EXAMPLES_LOADGEN_STACKSIZE}
++    MODULE
++    ${CONFIG_EXAMPLES_LOADGEN}
++    SRCS
++    loadgen_main.c)
++endif()
+diff --git a/examples/loadgen/Kconfig b/examples/loadgen/Kconfig
+new file mode 100644
+index 0000000..1d9b2d0
+--- /dev/null
++++ b/examples/loadgen/Kconfig
+@@ -0,0 +1,22 @@
++config EXAMPLES_LOADGEN
++	tristate "Synthetic load generator"
++	default n
++	---help---
++		Synthetic CPU / memory-bandwidth load generator used by the
++		scheduling and concurrency experiments of the LCD DMA project.
++
++if EXAMPLES_LOADGEN
++
++config EXAMPLES_LOADGEN_PROGNAME
++	string "Program name"
++	default "loadgen"
++
++config EXAMPLES_LOADGEN_PRIORITY
++	int "loadgen task priority"
++	default 100
++
++config EXAMPLES_LOADGEN_STACKSIZE
++	int "loadgen stack size"
++	default 4096
++
++endif # EXAMPLES_LOADGEN
+diff --git a/examples/loadgen/Make.defs b/examples/loadgen/Make.defs
+new file mode 100644
+index 0000000..b9efd38
+--- /dev/null
++++ b/examples/loadgen/Make.defs
+@@ -0,0 +1,3 @@
++ifneq ($(CONFIG_EXAMPLES_LOADGEN),)
++CONFIGURED_APPS += $(APPDIR)/examples/loadgen
++endif
+diff --git a/examples/loadgen/Makefile b/examples/loadgen/Makefile
+new file mode 100644
+index 0000000..64992d5
+--- /dev/null
++++ b/examples/loadgen/Makefile
+@@ -0,0 +1,10 @@
++include $(APPDIR)/Make.defs
++
++PROGNAME = $(CONFIG_EXAMPLES_LOADGEN_PROGNAME)
++PRIORITY = $(CONFIG_EXAMPLES_LOADGEN_PRIORITY)
++STACKSIZE = $(CONFIG_EXAMPLES_LOADGEN_STACKSIZE)
++MODULE = $(CONFIG_EXAMPLES_LOADGEN)
++
++MAINSRC = loadgen_main.c
++
++include $(APPDIR)/Application.mk
+diff --git a/examples/loadgen/loadgen_main.c b/examples/loadgen/loadgen_main.c
+new file mode 100644
+index 0000000..2ec262b
+--- /dev/null
++++ b/examples/loadgen/loadgen_main.c
+@@ -0,0 +1,244 @@
++/****************************************************************************
++ * examples/loadgen/loadgen_main.c
++ *
++ * 模拟负载发生器：给调度/并发实验制造可控的系统负载。
++ *
++ * 观察对象：显示通路（lcdbench）在 CPU 竞争或内存/DMA 带宽竞争下
++ * 的帧耗时与 P95 变化。典型用法（NSH）：
++ *
++ *   nsh> loadgen -m 1 -t 60 -p 120 &
++ *   nsh> lcdbench -t 60
++ *
++ * 参数：
++ *   -m 模式   0=纯计算循环；1=PSRAM memcpy 带宽压力（默认）
++ *   -t 秒数   运行时长，默认 30；0 表示一直跑
++ *   -d 占空比 每 10ms 周期忙 d%%、睡其余，默认 100（全忙）
++ *   -p 优先级 负载任务优先级，默认不改动
++ *   -a 掩码   SMP 下绑定 CPU（1=核0，2=核1，3=双核均可）
++ *
++ * 输出：完成的"工作单元"计数，便于在报告里量化负载强度。
++ *
++ * AI-assisted: 初版由 AI 生成，已人工核对 sched/usleep/memalign 用法
++ *              与占空比时序。
++ ****************************************************************************/
++
++#include <nuttx/config.h>
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <stdint.h>
++#include <string.h>
++#include <errno.h>
++#include <unistd.h>
++#include <malloc.h>
++#include <sched.h>
++#include <time.h>
++
++#define LOADGEN_MEMSIZE   (256 * 1024)   /* 大于片内 cache，压到 PSRAM 总线 */
++#define LOADGEN_PERIOD_US 10000          /* 占空比周期：10ms */
++
++static long us_now(void)
++{
++  struct timespec ts;
++
++  clock_gettime(CLOCK_MONOTONIC, &ts);
++  return (long)ts.tv_sec * 1000000L + ts.tv_nsec / 1000L;
++}
++
++/* 与 lcdbench 相同：设置失败只警告不退出 */
++static void apply_sched(int prio, int cpumask)
++{
++  if (prio > 0)
++    {
++      struct sched_param sp;
++
++      sp.sched_priority = prio;
++      if (sched_setparam(getpid(), &sp) < 0)
++        {
++          printf("loadgen: 警告：设置优先级 %d 失败: %d\n", prio, errno);
++        }
++      else
++        {
++          printf("loadgen: 任务优先级已设为 %d\n", prio);
++        }
++    }
++
++#ifdef CONFIG_SMP
++  if (cpumask > 0)
++    {
++      cpu_set_t set;
++      int i;
++
++      CPU_ZERO(&set);
++      for (i = 0; i < CONFIG_SMP_NCPUS; i++)
++        {
++          if (cpumask & (1 << i))
++            {
++              CPU_SET(i, &set);
++            }
++        }
++
++      if (sched_setaffinity(getpid(), sizeof(set), &set) < 0)
++        {
++          printf("loadgen: 警告：设置亲和性 0x%x 失败: %d\n",
++                 cpumask, errno);
++        }
++      else
++        {
++          printf("loadgen: CPU 亲和性已设为 0x%x\n", cpumask);
++        }
++    }
++#else
++  if (cpumask > 0)
++    {
++      printf("loadgen: 警告：内核未开 CONFIG_SMP，-a 无效\n");
++    }
++#endif
++}
++
++int main(int argc, char *argv[])
++{
++  int mode = 1;
++  int seconds = 30;
++  int duty = 100;
++  int prio = 0;
++  int cpumask = 0;
++  int i;
++
++  uint8_t *src = NULL;
++  uint8_t *dst = NULL;
++  long start;
++  long deadline;
++  long busy_us;
++  long units = 0;
++  volatile uint32_t acc = 0;
++
++  setvbuf(stdout, NULL, _IONBF, 0);
++
++  for (i = 1; i < argc; i++)
++    {
++      if (strcmp(argv[i], "-m") == 0 && i + 1 < argc)
++        {
++          mode = atoi(argv[++i]);
++        }
++      else if (strcmp(argv[i], "-t") == 0 && i + 1 < argc)
++        {
++          seconds = atoi(argv[++i]);
++        }
++      else if (strcmp(argv[i], "-d") == 0 && i + 1 < argc)
++        {
++          duty = atoi(argv[++i]);
++        }
++      else if (strcmp(argv[i], "-p") == 0 && i + 1 < argc)
++        {
++          prio = atoi(argv[++i]);
++        }
++      else if (strcmp(argv[i], "-a") == 0 && i + 1 < argc)
++        {
++          cpumask = atoi(argv[++i]);
++        }
++      else if (strcmp(argv[i], "-h") == 0)
++        {
++          printf("用法: loadgen [-m 0|1] [-t 秒] [-d 占空比%%] "
++                 "[-p 优先级] [-a CPU掩码]\n");
++          return 0;
++        }
++    }
++
++  if (duty <= 0 || duty > 100)
++    {
++      duty = 100;
++    }
++
++  if (prio > 0 || cpumask > 0)
++    {
++      apply_sched(prio, cpumask);
++    }
++
++  if (mode == 1)
++    {
++      /* 带宽压力：两个 64 字节对齐的 PSRAM 缓冲来回 memcpy */
++
++      src = memalign(64, LOADGEN_MEMSIZE);
++      dst = memalign(64, LOADGEN_MEMSIZE);
++      if (src == NULL || dst == NULL)
++        {
++          printf("loadgen: 分配 %d 字节失败\n", LOADGEN_MEMSIZE);
++          free(src);
++          free(dst);
++          return 1;
++        }
++
++      memset(src, 0xa5, LOADGEN_MEMSIZE);
++    }
++
++  printf("loadgen: 模式=%s 时长=%ds 占空比=%d%%\n",
++         mode == 0 ? "compute" : "memcpy", seconds, duty);
++
++  start = us_now();
++  deadline = seconds > 0 ? start + (long)seconds * 1000000L : 0;
++  busy_us = LOADGEN_PERIOD_US * duty / 100;
++
++  while (deadline == 0 || us_now() < deadline)
++    {
++      long period_start = us_now();
++
++      if (duty < 100)
++        {
++          /* 占空比模式：本周期内忙 busy_us，其余时间睡眠 */
++
++          while (us_now() - period_start < busy_us)
++            {
++              if (mode == 0)
++                {
++                  int j;
++
++                  for (j = 0; j < 1000; j++)
++                    {
++                      acc += (uint32_t)j * 2654435761u;
++                    }
++                }
++              else
++                {
++                  memcpy(dst, src, LOADGEN_MEMSIZE);
++                }
++
++              units++;
++            }
++
++          usleep(LOADGEN_PERIOD_US - busy_us);
++        }
++      else
++        {
++          /* 全忙模式：不回看时钟，最大化负载强度 */
++
++          if (mode == 0)
++            {
++              int j;
++
++              for (j = 0; j < 100000; j++)
++                {
++                  acc += (uint32_t)j * 2654435761u;
++                }
++            }
++          else
++            {
++              int j;
++
++              for (j = 0; j < 100; j++)
++                {
++                  memcpy(dst, src, LOADGEN_MEMSIZE);
++                }
++            }
++
++          units += 100;
++        }
++    }
++
++  printf("loadgen: 结束，完成工作单元 %ld 个（acc=%lu，防优化）\n",
++         units, (unsigned long)acc);
++
++  free(src);
++  free(dst);
++  return 0;
++}

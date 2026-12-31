@@ -1,0 +1,166 @@
+ESP-ROM:esp32s3-20210327
+Build:Mar 27 2021
+rst:0x15 (USB_UART_CHIP_RESET),boot:0x2a (SPI_FAST_FLASH_BOOT)
+Saved PC:0x420941ef
+SPIWP:0xee
+mode:DIO, clock div:2
+load:0x3fcaf500,len:0x494c
+load:0x40374000,len:0xfbdc
+SHA-256 comparison failed:
+Calculated: f6a6a2545116fdd0e4214be893028e31a86e39793ae4d6be59d6c6b6906ca480
+Expected: 0000000090ba0000000000000000000000000000000000000000000000000000
+Attempting to boot anyway...
+entry 0x40375028
+*** Booting NuttX ***
+dram: lma 0x00000020 vma 0x3fcaf500 len 0x494c   (18764)
+iram: lma 0x00004974 vma 0x40374000 len 0xfbdc   (64476)
+padd: lma 0x00014568 vma 0x00000000 len 0xba90   (47760)
+imap: lma 0x00020000 vma 0x42090000 len 0x111680 (1119872)
+padd: lma 0x00131688 vma 0x00000000 len 0xe970   (59760)
+dmap: lma 0x00140000 vma 0x3c010000 len 0x5b86c  (374892)
+total segments stored 6
+0] up_dump_registeESP-ROM:esp32s3-20210327
+Build:Mar 27 2021
+rst:0x15 (USB_UART_CHIP_RESET),boot:0x2a (SPI_FAST_FLASH_BOOT)
+Saved PC:0x4209d0fd
+SPIWP:0xee
+mode:DIO, clock div:2
+load:0x3fcaf500,len:0x494c
+load:0x40374000,len:0xfbdc
+SHA-256 comparison failed:
+Calculated: f6a6a2545116fdd0e4214be893028e31a86e39793ae4d6be59d6c6b6906ca480
+Expected: 0000000090ba0000000000000000000000000000000000000000000000000000
+Attempting to boot anyway...
+entry 0x40375028
+*** Booting NuttX ***
+dram: lma 0x00000020 vma 0x3fcaf500 len 0x494c   (18764)
+iram: lma 0x00004974 vma 0x40374000 len 0xfbdc   (64476)
+padd: lma 0x00014568 vma 0x00000000 len 0xba90   (47760)
+imap: lma 0x00020000 vma 0x42090000 len 0x111680 (1119872)
+padd: lma 0x00131688 vma 0x00000000 len 0xe970   (59760)
+dmap: lma 0x00140000 vma 0x3c010000 len 0x5b86c  (374892)
+total segments stored 6
+ESP-ROM:esp32s3-20210327
+Build:Mar 27 2021
+rst:0x15 (USB_UART_CHIP_RESET),boot:0x2a (SPI_FAST_FLASH_BOOT)
+Saved PC:0x4219a4f2
+SPIWP:0xee
+mode:DIO, clock div:2
+load:0x3fcaf500,len:0x494c
+load:0x40374000,len:0xfbdc
+SHA-256 comparison failed:
+Calculated: f6a6a2545116fdd0e4214be893028e31a86e39793ae4d6be59d6c6b6906ca480
+Expected: 0000000090ba0000000000000000000000000000000000000000000000000000
+Attempting to boot anyway...
+entry 0x40375028
+*** Booting NuttX ***
+dram: lma 0x00000020 vma 0x3fcaf500 len 0x494c   (18764)
+iram: lma 0x00004974 vma 0x40374000 len 0xfbdc   (64476)
+padd: lma 0x00014568 vma 0x00000000 len 0xba90   (47760)
+imap: lma 0x00020000 vma 0x42090000 len 0x111680 (1119872)
+padd: lma 0x00131688 vma 0x00000000 len 0xe970   (59760)
+dmap: lma 0x00140000 vma 0x3c010000 len 0x5b86c  (374892)
+total segments stored 6
+[CPU0] [BT] HCI cmd opcode 0x0c33 rejected, status 0x11 (async)
+[CPU0] CAM: T1 board_camera_initialize start
+[CPU0] CAM: T2 esp32s3_cam_initialize -> 0x3fcb07bc
+[CPU0] CAM: LEDC XCLK 20MHz started on GPIO15
+[CPU0] CAM: T3 LEDC XCLK started
+[CPU0] CAM: T4 imgdata_register done
+[CPU0] CAM: T5 imgsensor_register done
+[CPU0] CAM: T6 capture_register -> 0
+[CPU0] CAM: T7 all done
+
+NuttShell (NSH)
+nsh> [K
+nsh> [K
+nsh> [Kcamera 0 &
+camera [9:100]
+nsh> [K[CPU0] CAM: LEDC XCLK 20MHz started on GPIO15
+[CPU0] CAM: LEDC XCLK started on GPIO15
+[CPU0] OV2640 sensor configured for QVGA RGB565
+Start video this mode is eternal. (Non stop, non save files.)
+This mode should be run with LCD display
+
+nsh> [Klcdbench -t 25; echo __LCD_DONE_"1798105454037208"__
+
+===== 显示通路测量 =====
+  设备 /dev/lcd0  分辨率 240x240  色深 16 bpp  一帧 115200 字节
+
+  乒乓吞吐 25 秒：双缓冲交替填充+提交（每 200 帧报进度）…
+    已刷 200 帧，失败 0
+[CPU0] xfer n=240 avg=2 max=3 bytes=27648000 maxbytes=115200
+    已刷 400 帧，失败 0
+[CPU0] xfer n=480 avg=2 max=3 bytes=55296000 maxbytes=115200
+    已刷 600 帧，失败 0
+[CPU0] xfer n=720 avg=2 max=3 bytes=82944000 maxbytes=115200
+    已刷 800 帧，失败 0
+[CPU0] xfer n=960 avg=2 max=3 bytes=110592000 maxbytes=115200
+    已刷 1000 帧，失败 0
+
+  吞吐结果：
+    总时长        : 25.0 秒
+    总帧数        : 1002（失败 0）
+    实际帧率      : 40.0 fps
+    填充平均      : 5220.7 us/帧
+    PUTAREA 返回  : 平均 19731.4 us，最大 24142 us
+    折算带宽      : 4.61 MB/s
+    判读：同步驱动下"PUTAREA 返回"≈整帧传输耗时；
+         异步驱动下它应显著变小、fps 上升，否则说明
+         CONFIG_LCD_ST7789_ASYNC 未生效或背压已饱和
+
+lcdbench: done
+__LCD_DONE_1798105454037208__
+nsh> [K
+nsh> [Kps; echo __LCD_DONE_"1798105479120208"__
+  PID GROUP CPU(AFFINITY)   PRI POLICY   TYPE    NPX STATE    EVENT     SIGMASK            STACK    CPU COMMAND
+    0     0 000(0x00000003)   0 FIFO     Kthread   - Assigned           0000000000000000 0003040 24.7% CPU0 IDLE
+    1     0 001(0x00000003)   0 FIFO     Kthread   - Running            0000000000000000 0003040 52.3% CPU1 IDLE
+    2     0 ---(0x00000003) 224 RR       Kthread   - Waiting  Semaphore 0000000000000000 0001968 10.9% hpwork 0x3fcaf5c0 0x3fcaf60c
+    3     0 ---(0x00000003) 100 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004016  0.0% lpwork 0x3fcaf540 0x3fcaf58c
+    4     4 000(0x00000003) 100 RR       Task      - Running            0000000000000000 0003008  0.8% nsh_main
+    5     0 ---(0x00000003) 223 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004024  0.2% rt_timer
+    6     0 ---(0x00000001) 253 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004024 10.2% btController
+    7     0 ---(0x00000003) 100 RR       Kthread   - Waiting  MQ empty  0000000000000000 0004024  0.0% BT_HCI_Tx
+    8     0 ---(0x00000001) 253 RR       Kthread   - Waiting  MQ empty  0000000000000000 0006608  0.5% wifi
+    9     9 ---(0x00000003) 100 RR       Task      - Waiting  Semaphore 0000000000000000 0001976  0.0% camera 0
+__LCD_DONE_1798105479120208__
+nsh> [K
+nsh> [Kkill -2 9; echo __LCD_DONE_"1798105479197208"__
+__LCD_DONE_1798105479197208__
+nsh> [K
+nsh> [Kps; echo __LCD_DONE_"1798105480205208"__
+  PID GROUP CPU(AFFINITY)   PRI POLICY   TYPE    NPX STATE    EVENT     SIGMASK            STACK    CPU COMMAND
+    0     0 000(0x00000003)   0 FIFO     Kthread   - Assigned           0000000000000000 0003040 31.7% CPU0 IDLE
+    1     0 001(0x00000003)   0 FIFO     Kthread   - Running            0000000000000000 0003040 51.4% CPU1 IDLE
+    2     0 ---(0x00000003) 224 RR       Kthread   - Waiting  Semaphore 0000000000000000 0001968  5.1% hpwork 0x3fcaf5c0 0x3fcaf60c
+    3     0 ---(0x00000003) 100 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004016  0.0% lpwork 0x3fcaf540 0x3fcaf58c
+    4     4 000(0x00000003) 100 RR       Task      - Running            0000000000000000 0003008  1.4% nsh_main
+    5     0 ---(0x00000003) 223 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004024  0.0% rt_timer
+    6     0 ---(0x00000001) 253 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004024 10.3% btController
+    7     0 ---(0x00000003) 100 RR       Kthread   - Waiting  MQ empty  0000000000000000 0004024  0.0% BT_HCI_Tx
+    8     0 ---(0x00000001) 253 RR       Kthread   - Waiting  MQ empty  0000000000000000 0006608  0.2% wifi
+__LCD_DONE_1798105480205208__
+nsh> [K
+nsh> [Klcdbench -r 20; echo __LCD_DONE_"1798105480275208"__
+
+===== 显示通路测量 =====
+  设备 /dev/lcd0  分辨率 240x240  色深 16 bpp  一帧 115200 字节
+  每个图案跑 20 次，取平均/中位/P95/最小/最大
+
+  纯红     平均  21116.0 us  中位   23222  P95   24018  最小       3  最大   24018  带宽   5.46 MB/s
+  纯绿     平均  21354.8 us  中位   23191  P95   29058  最小       3  最大   29058  带宽   5.39 MB/s
+  纯蓝     平均  21405.8 us  中位   23192  P95   28653  最小       3  最大   28653  带宽   5.38 MB/s
+  棋盘格  平均  21297.2 us  中位   23303  P95   25826  最小       3  最大   25826  带宽   5.41 MB/s
+  方向标记 平均  21512.3 us  中位   23187  P95   30844  最小       3  最大   30844  带宽   5.36 MB/s
+
+判据：
+  1) 纯红/纯绿/纯蓝 三个画面颜色正确，若红蓝互换算通道字节序问题
+  2) 棋盘格 16x16 对齐，无错位、无斜纹
+  3) 方向标记的三角形在左上角、红条在左下角；上下或左右翻转说明行列设置错
+  4) 对比要看 平均 与 P95 两个数：平均值掩盖抖动，P95 反映偶发卡顿
+  5) 压测模式（-s 秒数）单独跑一次，失败次数必须为 0
+
+lcdbench: done
+__LCD_DONE_1798105480275208__
+nsh>

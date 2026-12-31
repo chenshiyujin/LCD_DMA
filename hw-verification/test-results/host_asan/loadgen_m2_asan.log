@@ -1,0 +1,16 @@
+loadgen: 模式=memcpy 时长=1s 占空比=100%
+AddressSanitizer:DEADLYSIGNAL
+=================================================================
+==5639==ERROR: AddressSanitizer: SEGV on unknown address 0x000000000000 (pc 0x78da1d3a14cd bp 0x000000000064 sp 0x7ffcf8450508 T0)
+==5639==The signal is caused by a READ memory access.
+==5639==Hint: address points to the zero page.
+    #0 0x78da1d3a14cd  (/lib/x86_64-linux-gnu/libc.so.6+0x1a14cd) (BuildId: 328820b908de8ea1ef79afa8995e302e819163d7)
+    #1 0x5d9f984b5b90 in memcpy /usr/include/x86_64-linux-gnu/bits/string_fortified.h:29
+    #2 0x5d9f984b5b90 in main patchcheck2/apps/examples/loadgen/loadgen_main.c:230
+    #3 0x78da1d22a1c9  (/lib/x86_64-linux-gnu/libc.so.6+0x2a1c9) (BuildId: 328820b908de8ea1ef79afa8995e302e819163d7)
+    #4 0x78da1d22a28a in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x2a28a) (BuildId: 328820b908de8ea1ef79afa8995e302e819163d7)
+    #5 0x5d9f984b5364 in _start (/mnt/d/KimiData/kimi/tasks/2026-12-24/15-26-55-0459aed8/tests/run/loadgen_asan+0x2364) (BuildId: 12cec79966d9e66b2b924e9c410764674777e1cd)
+
+AddressSanitizer can not provide additional info.
+SUMMARY: AddressSanitizer: SEGV (/lib/x86_64-linux-gnu/libc.so.6+0x1a14cd) (BuildId: 328820b908de8ea1ef79afa8995e302e819163d7) 
+==5639==ABORTING

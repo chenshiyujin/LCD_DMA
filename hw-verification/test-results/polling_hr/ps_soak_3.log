@@ -1,0 +1,12 @@
+PID GROUP CPU(AFFINITY)   PRI POLICY   TYPE    NPX STATE    EVENT     SIGMASK            STACK    CPU COMMAND
+    0     0 000(0x00000003)   0 FIFO     Kthread   - Assigned           0000000000000000 0003040  0.0% CPU0 IDLE
+    1     0 001(0x00000003)   0 FIFO     Kthread   - Running            0000000000000000 0003040 50.2% CPU1 IDLE
+     2     0 ---(0x00000003) 224 RR       Kthread   - Waiting   Semaphore  0000000000000000 0001968  0.0% hpwork 0x3fcaf4c0 0x3fcaf50c
+  15 秒: 已刷 500 帧, 失败 0, 最长间隔 49757 us
+    3     0 ---(0x00000003) 100 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004016  0.0% lpwork 0x3fcaf440 0x3fcaf48c
+    4     4 000(0x00000003) 100 RR       Task      - Running            0000000000000000 0003008  0.3% nsh_main
+    5     0 ---(0x00000003) 223 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004024  1.4% rt_timer
+    6     0 ---(0x00000001) 253 RR       Kthread   - Waiting  MQ empty  0000000000000000 0004024  6.7% btController
+    7     0 ---(0x00000003) 100 RR       Kthread   - Waiting  MQ empty  0000000000000000 0004024  0.0% BT_HCI_Tx
+    8     0 ---(0x00000001) 253 RR       Kthread   - Waiting  MQ empty  0000000000000000 0006608  0.0% wifi
+   12    12 ---(0x00000003) 100 RR       Task      - Ready              0000000000000000 0004024 40.7% lcdbench -s 24

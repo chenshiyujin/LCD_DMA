@@ -1,0 +1,16 @@
+apps/examples/eyecam/CMakeLists.txt: OK
+apps/examples/eyecam/Makefile: OK
+apps/examples/eyecam/Make.defs: OK
+apps/examples/eyecam/Kconfig: OK
+apps/examples/eyecam/eyecam_main.c: OK
+apps/examples/eyecam/eyecam_pixels.h: OK
+apps/examples/lcdbench/CMakeLists.txt: OK
+apps/examples/lcdbench/lcdbench_main.c: OK
+apps/examples/lcdbench/Makefile: OK
+apps/examples/lcdbench/Make.defs: OK
+apps/examples/lcdbench/Kconfig: OK
+apps/examples/loadgen/CMakeLists.txt: OK
+apps/examples/loadgen/Makefile: OK
+apps/examples/loadgen/Make.defs: OK
+apps/examples/loadgen/Kconfig: OK
+apps/examples/loadgen/loadgen_main.c: OK

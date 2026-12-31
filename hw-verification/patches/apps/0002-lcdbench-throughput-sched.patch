@@ -1,0 +1,255 @@
+diff --git a/examples/lcdbench/lcdbench_main.c b/examples/lcdbench/lcdbench_main.c
+index 134c1a5..76857ba 100644
+--- a/examples/lcdbench/lcdbench_main.c
++++ b/examples/lcdbench/lcdbench_main.c
+@@ -12,12 +12,18 @@
+  *   lcdbench            五类图案各刷 30 次，报平均/中位/P95/最小/最大与带宽
+  *   lcdbench -r 60      指定每类图案的次数
+  *   lcdbench -s 120     连续刷屏压测 120 秒：成功/失败次数、平均帧耗时、最长间隔
++ *   lcdbench -t 30      乒乓吞吐模式 30 秒：双缓冲交替"填充+提交"，
++ *                       分开统计填充耗时与 PUTAREA 返回耗时，用于
++ *                       验证异步发送（LCD_ST7789_ASYNC）的重叠收益
++ *   lcdbench -p 150     以指定优先级运行（调度实验）
++ *   lcdbench -a 1       SMP 下绑定到 CPU 掩码（1=核0，2=核1，3=双核均可）
+  *
+  * 图案选纯色、棋盘格、方向标记三类，因为这三类最能暴露
+  * 通道错误（颜色错）、行列错误（棋盘格错位）、方向错误（上下左右翻转）。
+  *
+  * AI-assisted: 初版由 AI 生成，已人工核对 ioctl 用法、结构与错误分支；
+- *              分位统计与压测模式为第二天补充，同样经人工核对
++ *              分位统计与压测模式为第二天补充；
++ *              吞吐模式与调度参数为内核/系统实验补充，同样经人工核对
+  ****************************************************************************/
+ 
+ #include <nuttx/config.h>
+@@ -31,6 +37,7 @@
+ #include <time.h>
+ #include <sys/ioctl.h>
+ #include <malloc.h>
++#include <sched.h>
+ 
+ #include <nuttx/lcd/lcd_dev.h>
+ #include <nuttx/video/fb.h>
+@@ -236,17 +243,161 @@ static void run_soak(int fd, uint16_t *buf, struct lcddev_area_s *area,
+   printf("    判据：失败次数应为 0；最长间隔不应出现数量级跳变（超过平均值 10 倍即异常）\n");
+ }
+ 
++/* 调度属性：优先级与（SMP 下的）CPU 亲和性。
++ * 调度实验用：同一条显示通路，只改任务属性，观察帧耗时与 P95 的变化。
++ * 设置失败只警告不退出，保证在没有对应配置的内核上也能跑。
++ */
++static void apply_sched(int prio, int cpumask)
++{
++  if (prio > 0)
++    {
++      struct sched_param sp;
++
++      sp.sched_priority = prio;
++      if (sched_setparam(getpid(), &sp) < 0)
++        {
++          printf("  警告：设置优先级 %d 失败: %d\n", prio, errno);
++        }
++      else
++        {
++          printf("  任务优先级已设为 %d\n", prio);
++        }
++    }
++
++#ifdef CONFIG_SMP
++  if (cpumask > 0)
++    {
++      cpu_set_t set;
++      int i;
++
++      CPU_ZERO(&set);
++      for (i = 0; i < CONFIG_SMP_NCPUS; i++)
++        {
++          if (cpumask & (1 << i))
++            {
++              CPU_SET(i, &set);
++            }
++        }
++
++      if (sched_setaffinity(getpid(), sizeof(set), &set) < 0)
++        {
++          printf("  警告：设置 CPU 亲和性 0x%x 失败: %d\n", cpumask, errno);
++        }
++      else
++        {
++          printf("  CPU 亲和性已设为 0x%x\n", cpumask);
++        }
++    }
++#else
++  if (cpumask > 0)
++    {
++      printf("  警告：内核未开 CONFIG_SMP，-a 参数无效\n");
++    }
++#endif
++}
++
++/* 吞吐模式：两个缓冲交替"填充 + 提交"，跑 seconds 秒。
++ * 同步驱动下 PUTAREA 返回耗时 ≈ 整帧传输耗时；
++ * 异步驱动（CONFIG_LCD_ST7789_ASYNC）下返回耗时应显著变小，
++ * 因为填充下一帧与 DMA 搬当前帧重叠——两者对比即重叠收益。
++ * 棋盘格块大小逐帧交替，画面持续变化，便于观察撕裂。
++ */
++static void run_throughput(int fd, uint16_t *buf0, uint16_t *buf1,
++                           struct lcddev_area_s *area, size_t frame_bytes,
++                           int seconds)
++{
++  uint16_t *bufs[2];
++  long frames = 0;
++  long fails = 0;
++  long fill_total = 0;
++  long ioctl_total = 0;
++  long ioctl_max = 0;
++  long start;
++  long now;
++  int cur = 0;
++  int ret;
++
++  bufs[0] = buf0;
++  bufs[1] = buf1;
++
++  printf("\n  乒乓吞吐 %d 秒：双缓冲交替填充+提交（每 200 帧报进度）…\n",
++         seconds);
++
++  start = us_now();
++
++  for (;;)
++    {
++      long t0;
++      long t1;
++      long t2;
++
++      t0 = us_now();
++      fill_checker(bufs[cur], area->col_end + 1, area->row_end + 1,
++                   (frames & 1) ? 8 : 16);
++      t1 = us_now();
++
++      area->data = (uint8_t *)bufs[cur];
++      ret = ioctl(fd, LCDDEVIO_PUTAREA, (unsigned long)area);
++      t2 = us_now();
++
++      if (ret < 0)
++        {
++          fails++;
++        }
++
++      fill_total += t1 - t0;
++      ioctl_total += t2 - t1;
++      if (t2 - t1 > ioctl_max)
++        {
++          ioctl_max = t2 - t1;
++        }
++
++      frames++;
++      cur ^= 1;
++
++      if ((frames % 200) == 0)
++        {
++          printf("    已刷 %ld 帧，失败 %ld\n", frames, fails);
++        }
++
++      now = us_now();
++      if (now - start >= (long)seconds * 1000000L)
++        {
++          break;
++        }
++    }
++
++  now = us_now();
++  printf("\n  吞吐结果：\n");
++  printf("    总时长        : %.1f 秒\n", (double)(now - start) / 1000000.0);
++  printf("    总帧数        : %ld（失败 %ld）\n", frames, fails);
++  printf("    实际帧率      : %.1f fps\n",
++         (double)frames * 1000000.0 / (double)(now - start));
++  printf("    填充平均      : %.1f us/帧\n", (double)fill_total / frames);
++  printf("    PUTAREA 返回  : 平均 %.1f us，最大 %ld us\n",
++         (double)ioctl_total / frames, ioctl_max);
++  printf("    折算带宽      : %.2f MB/s\n",
++         (double)frame_bytes * (double)frames / (double)(now - start));
++  printf("    判读：同步驱动下\"PUTAREA 返回\"≈整帧传输耗时；\n");
++  printf("         异步驱动下它应显著变小、fps 上升，否则说明\n");
++  printf("         CONFIG_LCD_ST7789_ASYNC 未生效或背压已饱和\n");
++}
++
+ int main(int argc, char *argv[])
+ {
+   struct fb_videoinfo_s vinfo;
+   struct lcd_planeinfo_s pinfo;
+   struct lcddev_area_s area;
+   uint16_t *buf;
++  uint16_t *buf2;
+   size_t npix;
+   size_t rowbytes;
+   size_t frame_bytes;
+   int rounds = LCDBENCH_ROUNDS;
+   int soak = 0;
++  int throughput = 0;
++  int prio = 0;
++  int cpumask = 0;
+   int fd;
+   int xres;
+   int yres;
+@@ -265,13 +416,31 @@ int main(int argc, char *argv[])
+         {
+           soak = atoi(argv[++i]);
+         }
++      else if (strcmp(argv[i], "-t") == 0 && i + 1 < argc)
++        {
++          throughput = atoi(argv[++i]);
++        }
++      else if (strcmp(argv[i], "-p") == 0 && i + 1 < argc)
++        {
++          prio = atoi(argv[++i]);
++        }
++      else if (strcmp(argv[i], "-a") == 0 && i + 1 < argc)
++        {
++          cpumask = atoi(argv[++i]);
++        }
+       else if (strcmp(argv[i], "-h") == 0)
+         {
+-          printf("用法: lcdbench [-r 次数] [-s 压测秒数]\n");
++          printf("用法: lcdbench [-r 次数] [-s 压测秒数] [-t 吞吐秒数]\n"
++                 "             [-p 优先级] [-a CPU掩码]\n");
+           return 0;
+         }
+     }
+ 
++  if (prio > 0 || cpumask > 0)
++    {
++      apply_sched(prio, cpumask);
++    }
++
+   fd = open(LCDBENCH_DEV, O_RDWR);
+   if (fd < 0)
+     {
+@@ -324,6 +493,27 @@ int main(int argc, char *argv[])
+   area.col_end   = xres - 1;
+   area.stride    = rowbytes;
+ 
++  if (throughput > 0)
++    {
++      /* 乒乓模式需要第二个帧缓冲，同样 64 字节对齐 */
++
++      buf2 = memalign(64, frame_bytes);
++      if (buf2 == NULL)
++        {
++          printf("lcdbench: 分配第二缓冲失败\n");
++          free(buf);
++          close(fd);
++          return 1;
++        }
++
++      run_throughput(fd, buf, buf2, &area, frame_bytes, throughput);
++      free(buf2);
++      free(buf);
++      close(fd);
++      printf("\nlcdbench: done\n");
++      return 0;
++    }
++
+   if (soak > 0)
+     {
+       run_soak(fd, buf, &area, frame_bytes, soak);

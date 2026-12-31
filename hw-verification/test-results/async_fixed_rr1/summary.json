@@ -1,0 +1,26 @@
+{
+  "lcdbench_t15": {
+    "completed": true,
+    "wall_s": 15.09
+  },
+  "cpu100_lcdbench_t15": {
+    "completed": true,
+    "wall_s": 15.21
+  },
+  "cpu50_lcdbench_t15": {
+    "completed": true,
+    "wall_s": 15.08
+  },
+  "bw_comp_lcdbench_t10": {
+    "completed": true,
+    "wall_s": 10.24
+  },
+  "lcdbench_s120": {
+    "completed": true,
+    "wall_s": 120.07
+  },
+  "lcdbench_r30_after_soak": {
+    "completed": true,
+    "wall_s": 3.92
+  }
+}

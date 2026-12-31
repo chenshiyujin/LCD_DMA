@@ -1,0 +1,194 @@
+{
+  "polling_hr": {
+    "r30": {
+      "avg_us_mean5": 30145.9,
+      "p95_us_max5": 31717,
+      "bw_min": 3.81,
+      "n": 5
+    },
+    "t15": {
+      "fps": 27.5,
+      "put_avg_us": 31248.2,
+      "put_max_us": 34137,
+      "fill_us": 5066.7
+    },
+    "cpu100_lcdbench_t15": {
+      "fps": 13.2,
+      "put_avg_us": 64782.7,
+      "put_max_us": 433545,
+      "fill_us": 10894.2
+    },
+    "cpu50_lcdbench_t15": {
+      "fps": 26.3,
+      "put_avg_us": 32699.6,
+      "put_max_us": 52780,
+      "fill_us": 5335.5
+    },
+    "bw_comp_lcdbench_t10": {
+      "fps": 13.1,
+      "put_avg_us": 67078.9,
+      "put_max_us": 404761,
+      "fill_us": 9471.5
+    },
+    "lcdbench_s24_bg_result": {
+      "frames": 791,
+      "fail": 0,
+      "avg_us": 30343.1,
+      "max_us": 49757
+    }
+  },
+  "dma_sync_fix_full_hr": {
+    "r30": {
+      "avg_us_mean5": 23482.1,
+      "p95_us_max5": 24364,
+      "bw_min": 4.89,
+      "n": 5
+    },
+    "t15": {
+      "fps": 34.9,
+      "put_avg_us": 23515.2,
+      "put_max_us": 25010,
+      "fill_us": 5155.5
+    },
+    "cpu100_lcdbench_t15": {
+      "fps": 2.5,
+      "put_avg_us": 392224.6,
+      "put_max_us": 748675,
+      "fill_us": 8093.5
+    },
+    "cpu50_lcdbench_t15": {
+      "fps": 26.1,
+      "put_avg_us": 33055.1,
+      "put_max_us": 44024,
+      "fill_us": 5235.4
+    },
+    "bw_comp_lcdbench_t10": {
+      "fps": 2.6,
+      "put_avg_us": 384521.8,
+      "put_max_us": 596032,
+      "fill_us": 6183.5
+    },
+    "lcdbench_s24_bg_result": {
+      "frames": 1018,
+      "fail": 0,
+      "avg_us": 23586.2,
+      "max_us": 45614
+    }
+  },
+  "dma_sync_fix_hr": {
+    "r30": {
+      "avg_us_mean5": 23474.5,
+      "p95_us_max5": 24308,
+      "bw_min": 4.9,
+      "n": 5
+    },
+    "t15": {
+      "fps": 34.9,
+      "put_avg_us": 23495.4,
+      "put_max_us": 24976,
+      "fill_us": 5154.8
+    },
+    "cpu_comp_lcdbench_t15": {
+      "fps": 2.5,
+      "put_avg_us": 396130.9,
+      "put_max_us": 593810,
+      "fill_us": 6959.4
+    }
+  },
+  "async_orig_hr": {
+    "r30": {
+      "avg_us_mean5": 23044.5,
+      "p95_us_max5": 24388,
+      "bw_min": 4.94,
+      "n": 5
+    },
+    "t15": {
+      "fps": 39.3,
+      "put_avg_us": 20255.1,
+      "put_max_us": 23906,
+      "fill_us": 5205.5
+    },
+    "cpu100_lcdbench_t15": {
+      "fps": 3.3,
+      "put_avg_us": 293887.8,
+      "put_max_us": 561073,
+      "fill_us": 7408.3
+    },
+    "bw_comp_lcdbench_t10": {
+      "fps": 3.3,
+      "put_avg_us": 296866.4,
+      "put_max_us": 570217,
+      "fill_us": 5753.1
+    },
+    "lcdbench_s20_bg_result": {
+      "frames": 853,
+      "fail": 0,
+      "avg_us": 23456.0,
+      "max_us": 28962
+    }
+  },
+  "async_fixed_hr": {
+    "r30": {
+      "avg_us_mean5": 22106.9,
+      "p95_us_max5": 24517,
+      "bw_min": 5.18,
+      "n": 5
+    },
+    "t15": {
+      "fps": 39.1,
+      "put_avg_us": 20357.4,
+      "put_max_us": 21956,
+      "fill_us": 5194.4
+    },
+    "cpu100_lcdbench_t15": {
+      "fps": 3.3,
+      "put_avg_us": 293391.3,
+      "put_max_us": 568939,
+      "fill_us": 6957.5
+    },
+    "bw_comp_lcdbench_t10": {
+      "fps": 3.3,
+      "put_avg_us": 294178.1,
+      "put_max_us": 549562,
+      "fill_us": 6224.4
+    },
+    "lcdbench_s20_bg_result": {
+      "frames": 852,
+      "fail": 0,
+      "avg_us": 23475.3,
+      "max_us": 28100
+    }
+  },
+  "async_fixed_rr1": {
+    "t15": {
+      "fps": 40.1,
+      "put_avg_us": 19704.6,
+      "put_max_us": 24179,
+      "fill_us": 5231.1
+    },
+    "cpu100_lcdbench_t15": {
+      "fps": 14.3,
+      "put_avg_us": 64138.5,
+      "put_max_us": 83721,
+      "fill_us": 5736.5
+    },
+    "cpu50_lcdbench_t15": {
+      "fps": 33.5,
+      "put_avg_us": 24483.0,
+      "put_max_us": 29773,
+      "fill_us": 5383.7
+    },
+    "bw_comp_lcdbench_t10": {
+      "fps": 14.5,
+      "put_avg_us": 63577.4,
+      "put_max_us": 82840,
+      "fill_us": 5289.1
+    },
+    "lcdbench_s120": {
+      "frames": 5108,
+      "fail": 0,
+      "avg_us": 23493.2,
+      "max_us": 24794
+    }
+  }
+}

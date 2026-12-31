@@ -1,0 +1,22 @@
+--- a/examples/loadgen/loadgen_main.c
++++ b/examples/loadgen/loadgen_main.c
+@@ -145,6 +145,19 @@
+         }
+     }
+ 
++  /* AI-assisted: loadgen -m/-t 参数边界校验，已主机 ASan 复测验证 */
++
++  if (mode < 0 || mode > 1)
++    {
++      printf("loadgen: 无效模式 -m %d，应为 0 或 1\n", mode);
++      return 1;
++    }
++
++  if (seconds < 0)
++    {
++      seconds = 0;
++    }
++
+   if (duty <= 0 || duty > 100)
+     {
+       duty = 100;

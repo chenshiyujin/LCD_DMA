@@ -1,0 +1,213 @@
+ESP-ROM:esp32s3-20210327
+Build:Mar 27 2021
+rst:0x15 (USB_UART_CHIP_RESET),boot:0x2a (SPI_FAST_FLASH_BOOT)
+Saved PC:0x4219a4f2
+SPIWP:0xee
+mode:DIO, clock div:2
+load:0x3fcaf500,len:0x494c
+load:0x40374000,len:0xfbdc
+SHA-256 comparison failed:
+Calculated: f6a6a2545116fdd0e4214be893028e31a86e39793ae4d6be59d6c6b6906ca480
+Expected: 0000000090ba0000000000000000000000000000000000000000000000000000
+Attempting to boot anyway...
+entry 0x40375028
+*** Booting NuttX ***
+dram: lma 0x00000020 vma 0x3fcaf500 len 0x494c   (18764)
+iram: lma 0x00004974 vma 0x40374000 len 0xfbdc   (64476)
+padd: lma 0x00014568 vma 0x00000000 len 0xba90   (47760)
+imap: lma 0x00020000 vma 0x42090000 len 0x111680 (1119872)
+padd: lma 0x00131688 vma 0x00000000 len 0xe970   (59760)
+dmap: lma 0x00140000 vma 0x3c010000 len 0x5b86c  (374892)
+total segments stored 6
+[CPU0] [BT] HCI cmd opcode 0x0c33 rejected, status 0x11 (async)
+[CPU0] CAM: T1 board_camera_initialize start
+[CPU0] CAM: T2 esp32s3_cam_initialize -> 0x3fcb07bc
+[CPU0] CAM: LEDC XCLK 20MHz started on GPIO15
+[CPU0] CAM: T3 LEDC XCLK started
+[CPU0] CAM: T4 imgdata_register done
+[CPU0] CAM: T5 imgsensor_register done
+[CPU0] CAM: T6 capture_register -> 0
+[CPU0] CAM: T7 all done
+
+NuttShell (NSH)
+nsh> [K
+nsh> [K
+nsh> [K
+nsh> [Kuname -a; echo __LCD_DONE_"1798105015040928"__
+NuttX  0.0.0 76354c63-dirty Dec 24 2026 17:18:32 xtensa esp32s3-eye
+__LCD_DONE_1798105015040928__
+nsh> [K
+nsh> [Klcdbench -t 10; echo __LCD_DONE_"1798105015049928"__
+
+===== 显示通路测量 =====
+  设备 /dev/lcd0  分辨率 240x240  色深 16 bpp  一帧 115200 字节
+
+  乒乓吞吐 10 秒：双缓冲交替填充+提交（每 200 帧报进度）…
+    已刷 200 帧，失败 0
+[CPU0] xfer n=240 avg=2 max=3 bytes=27648000 maxbytes=115200
+    已刷 400 帧，失败 0
+
+  吞吐结果：
+    总时长        : 10.0 秒
+    总帧数        : 402（失败 0）
+    实际帧率      : 40.1 fps
+    填充平均      : 5223.0 us/帧
+    PUTAREA 返回  : 平均 19668.3 us，最大 24007 us
+    折算带宽      : 4.62 MB/s
+    判读：同步驱动下"PUTAREA 返回"≈整帧传输耗时；
+         异步驱动下它应显著变小、fps 上升，否则说明
+         CONFIG_LCD_ST7789_ASYNC 未生效或背压已饱和
+
+lcdbench: done
+__LCD_DONE_1798105015049928__
+nsh> [K
+nsh> [Kcamera 0 &
+camera [10:100]
+nsh> [K[CPU0] CAM: LEDC XCLK 20MHz started on GPIO15
+[CPU0] CAM: LEDC XCLK started on GPIO15
+[CPU0] OV2640 sensor configured for QVGA RGB565
+Start video this mode is eternal. (Non stop, non save files.)
+This mode should be run with LCD display
+
+nsh> [Kps; echo __LCD_DONE_"1798105027128928"__
+  PID GROUP CPU(AFFINITY)   PRI POLICY   TYPE    NPX STATE    EVENT     SIGMASK            STACK    CPU COMMAND
+    0     0 000(0x00000003)   0 FIFO     Kthread   - Assigned           0000000000000000 0003040 35.6% CPU0 IDLE
+    1     0 001(0x00000003)   0 FIFO     Kthread   - Running            0000000000000000 0003040 50.9% CPU1 IDLE
+    2     0 ---(0x00000003) 224 RR       Kthread   - Waiting  Semaphore 0000000000000000 0001968  2.1% hpwork 0x3fcaf5c0 0x3fcaf60c
+    3     0 ---(0x00000003) 100 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004016  0.0% lpwork 0x3fcaf540 0x3fcaf58c
+    4     4 000(0x00000003) 100 RR       Task      - Running            0000000000000000 0003008  0.8% nsh_main
+    5     0 ---(0x00000003) 223 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004024  0.5% rt_timer
+    6     0 ---(0x00000001) 253 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004024  9.8% btController
+    7     0 ---(0x00000003) 100 RR       Kthread   - Waiting  MQ empty  0000000000000000 0004024  0.0% BT_HCI_Tx
+    8     0 ---(0x00000001) 253 RR       Kthread   - Waiting  MQ empty  0000000000000000 0006608  0.0% wifi
+   10    10 ---(0x00000003) 100 RR       Task      - Waiting  Semaphore 0000000000000000 0001976  0.5% camera 0
+__LCD_DONE_1798105027128928__
+nsh> [K
+nsh> [Klcdbench -t 20; echo __LCD_DONE_"1798105027204928"__
+
+===== 显示通路测量 =====
+  设备 /dev/lcd0  分辨率 240x240  色深 16 bpp  一帧 115200 字节
+
+  乒乓吞吐 20 秒：双缓冲交替填充+提交（每 200 帧报进度）…
+[CPU0] xfer n=480 avg=2 max=3 bytes=55296000 maxbytes=115200
+    已刷 200 帧，失败 0
+[CPU0] xfer n=720 avg=2 max=3 bytes=82944000 maxbytes=115200
+    已刷 400 帧，失败 0
+[CPU0] xfer n=960 avg=2 max=3 bytes=110592000 maxbytes=115200
+    已刷 600 帧，失败 0
+[CPU0] xfer n=1200 avg=2 max=3 bytes=138240000 maxbytes=115200
+    已刷 800 帧，失败 0
+
+  吞吐结果：
+    总时长        : 20.0 秒
+    总帧数        : 801（失败 0）
+    实际帧率      : 40.0 fps
+    填充平均      : 5232.4 us/帧
+    PUTAREA 返回  : 平均 19718.7 us，最大 22059 us
+    折算带宽      : 4.61 MB/s
+    判读：同步驱动下"PUTAREA 返回"≈整帧传输耗时；
+         异步驱动下它应显著变小、fps 上升，否则说明
+         CONFIG_LCD_ST7789_ASYNC 未生效或背压已饱和
+
+lcdbench: done
+__LCD_DONE_1798105027204928__
+nsh> [K
+nsh> [Klcdbench -s 20; echo __LCD_DONE_"1798105047270928"__
+
+===== 显示通路测量 =====
+  设备 /dev/lcd0  分辨率 240x240  色深 16 bpp  一帧 115200 字节
+
+  压测 20 秒（每 100 帧报一次进度）…
+      2 秒: 已刷 100 帧, 失败 0, 最长间隔 31793 us
+      4 秒: 已刷 200 帧, 失败 0, 最长间隔 31793 us
+[CPU0] xfer n=1440 avg=2 max=3 bytes=165888000 maxbytes=115200
+      7 秒: 已刷 300 帧, 失败 0, 最长间隔 31793 us
+      9 秒: 已刷 400 帧, 失败 0, 最长间隔 31793 us
+[CPU0] xfer n=1680 avg=2 max=3 bytes=193536000 maxbytes=115200
+     11 秒: 已刷 500 帧, 失败 0, 最长间隔 31793 us
+     14 秒: 已刷 600 帧, 失败 0, 最长间隔 31793 us
+     16 秒: 已刷 700 帧, 失败 0, 最长间隔 31793 us
+[CPU0] xfer n=1920 avg=2 max=3 bytes=221184000 maxbytes=115200
+     18 秒: 已刷 800 帧, 失败 0, 最长间隔 31793 us
+
+  压测结果：
+    总时长    : 20.0 秒
+    总帧数    : 853
+    失败次数  : 0
+    平均帧耗时: 23461.8 us
+    最长间隔  : 31793 us
+    折算带宽  : 4.91 MB/s
+    判据：失败次数应为 0；最长间隔不应出现数量级跳变（超过平均值 10 倍即异常）
+
+lcdbench: done
+__LCD_DONE_1798105047270928__
+nsh> [K
+nsh> [Kps; echo __LCD_DONE_"1798105067350928"__
+  PID GROUP CPU(AFFINITY)   PRI POLICY   TYPE    NPX STATE    EVENT     SIGMASK            STACK    CPU COMMAND
+    0     0 000(0x00000003)   0 FIFO     Kthread   - Assigned           0000000000000000 0003040 36.3% CPU0 IDLE
+    1     0 001(0x00000003)   0 FIFO     Kthread   - Running            0000000000000000 0003040 50.9% CPU1 IDLE
+    2     0 ---(0x00000003) 224 RR       Kthread   - Waiting  Semaphore 0000000000000000 0001968  0.6% hpwork 0x3fcaf5c0 0x3fcaf60c
+    3     0 ---(0x00000003) 100 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004016  0.0% lpwork 0x3fcaf540 0x3fcaf58c
+    4     4 000(0x00000003) 100 RR       Task      - Running            0000000000000000 0003008  0.9% nsh_main
+    5     0 ---(0x00000003) 223 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004024  1.2% rt_timer
+    6     0 ---(0x00000001) 253 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004024  9.9% btController
+    7     0 ---(0x00000003) 100 RR       Kthread   - Waiting  MQ empty  0000000000000000 0004024  0.0% BT_HCI_Tx
+    8     0 ---(0x00000001) 253 RR       Kthread   - Waiting  MQ empty  0000000000000000 0006608  0.3% wifi
+   10    10 ---(0x00000003) 100 RR       Task      - Waiting  Semaphore 0000000000000000 0001976  0.0% camera 0
+__LCD_DONE_1798105067350928__
+nsh> [K
+nsh> [Kps; echo __LCD_DONE_"1798105067429928"__
+  PID GROUP CPU(AFFINITY)   PRI POLICY   TYPE    NPX STATE    EVENT     SIGMASK            STACK    CPU COMMAND
+    0     0 000(0x00000003)   0 FIFO     Kthread   - Assigned           0000000000000000 0003040 35.1% CPU0 IDLE
+    1     0 001(0x00000003)   0 FIFO     Kthread   - Running            0000000000000000 0003040 50.9% CPU1 IDLE
+    2     0 ---(0x00000003) 224 RR       Kthread   - Waiting  Semaphore 0000000000000000 0001968  0.6% hpwork 0x3fcaf5c0 0x3fcaf60c
+    3     0 ---(0x00000003) 100 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004016  0.0% lpwork 0x3fcaf540 0x3fcaf58c
+    4     4 000(0x00000003) 100 RR       Task      - Running            0000000000000000 0003008  2.3% nsh_main
+    5     0 ---(0x00000003) 223 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004024  1.1% rt_timer
+    6     0 ---(0x00000001) 253 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004024 10.3% btController
+    7     0 ---(0x00000003) 100 RR       Kthread   - Waiting  MQ empty  0000000000000000 0004024  0.0% BT_HCI_Tx
+    8     0 ---(0x00000001) 253 RR       Kthread   - Waiting  MQ empty  0000000000000000 0006608  0.2% wifi
+   10    10 ---(0x00000003) 100 RR       Task      - Waiting  Semaphore 0000000000000000 0001976  0.0% camera 0
+__LCD_DONE_1798105067429928__
+nsh> [K
+nsh> [Kkill -9 10; echo __LCD_DONE_"1798105067506928"__
+__LCD_DONE_1798105067506928__
+nsh> [K
+nsh> [Kps; echo __LCD_DONE_"1798105068514928"__
+  PID GROUP CPU(AFFINITY)   PRI POLICY   TYPE    NPX STATE    EVENT     SIGMASK            STACK    CPU COMMAND
+    0     0 000(0x00000003)   0 FIFO     Kthread   - Assigned           0000000000000000 0003040 36.7% CPU0 IDLE
+    1     0 001(0x00000003)   0 FIFO     Kthread   - Running            0000000000000000 0003040 50.5% CPU1 IDLE
+    2     0 ---(0x00000003) 224 RR       Kthread   - Waiting  Semaphore 0000000000000000 0001968  0.2% hpwork 0x3fcaf5c0 0x3fcaf60c
+    3     0 ---(0x00000003) 100 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004016  0.0% lpwork 0x3fcaf540 0x3fcaf58c
+    4     4 000(0x00000003) 100 RR       Task      - Running            0000000000000000 0003008  1.7% nsh_main
+    5     0 ---(0x00000003) 223 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004024  0.5% rt_timer
+    6     0 ---(0x00000001) 253 RR       Kthread   - Waiting  Semaphore 0000000000000000 0004024 10.2% btController
+    7     0 ---(0x00000003) 100 RR       Kthread   - Waiting  MQ empty  0000000000000000 0004024  0.0% BT_HCI_Tx
+    8     0 ---(0x00000001) 253 RR       Kthread   - Waiting  MQ empty  0000000000000000 0006608  0.0% wifi
+__LCD_DONE_1798105068514928__
+nsh> [K
+nsh> [Klcdbench -t 10; echo __LCD_DONE_"1798105068585928"__
+
+===== 显示通路测量 =====
+  设备 /dev/lcd0  分辨率 240x240  色深 16 bpp  一帧 115200 字节
+
+  乒乓吞吐 10 秒：双缓冲交替填充+提交（每 200 帧报进度）…
+[CPU0] xfer n=2160 avg=2 max=3 bytes=248832000 maxbytes=115200
+    已刷 200 帧，失败 0
+[CPU0] xfer n=2400 avg=2 max=3 bytes=276480000 maxbytes=115200
+    已刷 400 帧，失败 0
+
+  吞吐结果：
+    总时长        : 10.0 秒
+    总帧数        : 402（失败 0）
+    实际帧率      : 40.1 fps
+    填充平均      : 5238.4 us/帧
+    PUTAREA 返回  : 平均 19659.6 us，最大 24155 us
+    折算带宽      : 4.62 MB/s
+    判读：同步驱动下"PUTAREA 返回"≈整帧传输耗时；
+         异步驱动下它应显著变小、fps 上升，否则说明
+         CONFIG_LCD_ST7789_ASYNC 未生效或背压已饱和
+
+lcdbench: done
+__LCD_DONE_1798105068585928__
+nsh>
